@@ -148,14 +148,36 @@ export class BuildKit {
    * Invisible slope collider used under stair steps so the character controller
    * walks up smoothly instead of fighting autostep.
    */
-  slopeCollider(x, zLow, zHigh, yAtLowZ, yAtHighZ, width) {
+  slopeCollider(x, zA, yAtZA, zB, yAtZB, width) {
+    /*
+     * Orientation-safe. The argument order is *not* assumed: whichever of the
+     * two z values is smaller is treated as the low end, so a flight that runs
+     * in -z (built as "mouth, landing") and one that runs in +z produce the
+     * same slab instead of a mirrored one.
+     *
+     * Both of the earlier bugs came from skipping that normalisation:
+     *  - `atan2(dy, dz)` with dz < 0 returned 160 degrees, tilting the slab the
+     *    wrong way along its own length;
+     *  - the vertical offset divided by cos(angle), so a negative cosine pushed
+     *    the slab *above* the walking line. Together that made the west flight
+     *    sit 0.25 m proud of the nosings - a lip you could not step over.
+     *
+     * The top face is the line: the centre is dropped below it by half the
+     * thickness measured along the slab normal. Measured *vertically* that is
+     * (t/2) / cos(angle), because the face is inclined and a vertical drop has
+     * to travel further than the perpendicular one. Dividing (not multiplying)
+     * is what puts the top face exactly on the nosings: a multiply leaves the
+     * slab a uniform 0.044 m proud and you can feel it as a lip at the foot.
+     */
+    let zLow = zA, zHigh = zB, yLow = yAtZA, yHigh = yAtZB;
+    if (zHigh < zLow) { zLow = zB; zHigh = zA; yLow = yAtZB; yHigh = yAtZA; }
     const dz = zHigh - zLow;
-    const dy = yAtHighZ - yAtLowZ;
+    const dy = yHigh - yLow;
     const len = Math.hypot(dz, dy);
-    const angle = -Math.atan2(dy, dz);
-    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(angle, 0, 0));
+    const slope = Math.atan2(dy, dz);
     const thickness = 0.24;
-    const midY = (yAtLowZ + yAtHighZ) / 2 - (thickness / 2) / Math.cos(angle);
+    const midY = (yLow + yHigh) / 2 - (thickness / 2) / Math.cos(slope);
+    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(-slope, 0, 0));
     this.physics.addBoxQuat(
       { x, y: midY, z: (zLow + zHigh) / 2 },
       { x: width / 2, y: thickness / 2, z: len / 2 },
