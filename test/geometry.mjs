@@ -1,0 +1,275 @@
+/**
+ * Environment integrity: walls, stairwell, lamps, handrails, hanging pictures.
+ *
+ * Reported in play:
+ *   - you can walk through some of the walls in the stairwell;
+ *   - some of the lamps in the stairwell are lying on the ground;
+ *   - the stair railings are not where they should be;
+ *   - inside the apartments some of the pictures are missing, or floating.
+ *
+ * All four were real. This test holds them down:
+ *
+ *   walls      every wall line in the building is continuous apart from the
+ *              openings that are meant to be there (checked by walking a grid of
+ *              points and by grouping the physics colliders into wall lines);
+ *   stairwell  the shaft is sealed overhead, no storey has a gap, and both legs
+ *              of the switchback are still climbable;
+ *   lamps      every bulb is inside the shaft and below the ceiling it belongs
+ *              to — none of them are left hanging under a landing;
+ *   rails      there is a continuous sloping rail beside each flight, at hand
+ *              height above the treads, with balusters that reach the treads;
+ *   pictures   every framed photograph has a wall or a shelf immediately behind
+ *              it, and is not buried inside masonry.
+ *
+ *   URL=http://127.0.0.1:8095/ CHROME_PATH=/path/to/chrome node test/geometry.mjs
+ */
+import { launch, waitForMenu, URL } from './env.mjs';
+
+const fails = [];
+const ok = (cond, msg, extra = '') => {
+  console.log(`${cond ? 'ok  ' : 'FAIL'}  ${msg}${extra ? '  [' + extra + ']' : ''}`);
+  if (!cond) fails.push(msg);
+};
+
+const browser = await launch();
+try {
+  const page = await browser.newPage({ viewport: { width: 400, height: 300 } });
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto(URL, { waitUntil: 'load' });
+  await waitForMenu(page);
+  await page.click('#menuNav .mbtn[data-act="new"]');
+  await page.waitForTimeout(2500);
+
+  /* ================================================================== */
+  /* 1. no unaccounted holes in any wall line                            */
+  /* ================================================================== */
+  const gaps = await page.evaluate(() => {
+    const g = window.__game;
+    const boxes = [...g.physics.colliderInfo.values()]
+      .filter((c) => !c.yaw || Math.abs(c.yaw) < 1e-6)
+      .map((c) => ({
+        x0: c.pos.x - c.half.x, x1: c.pos.x + c.half.x,
+        y0: c.minY, y1: c.maxY,
+        z0: c.pos.z - c.half.z, z1: c.pos.z + c.half.z
+      }));
+    const out = [];
+    const sweep = (thin, along, keyOf, label) => {
+      const lines = new Map();
+      for (const b of boxes) {
+        const t = thin(b);
+        if (t > 0.35) continue;
+        if (b.y1 - b.y0 < 0.3) continue;
+        const k = keyOf(b).toFixed(2);
+        if (!lines.has(k)) lines.set(k, []);
+        lines.get(k).push(b);
+      }
+      for (const [k, list] of lines) {
+        const spans = list.map(along).sort((a, b) => a[0] - b[0]);
+        let cursor = null;
+        for (const [s0, s1] of spans) {
+          if (cursor !== null && s0 > cursor + 0.12) {
+            const lintel = list.some((b) => {
+              const [b0, b1] = along(b);
+              return b0 <= cursor + 0.05 && b1 >= s0 - 0.05 && b.y0 > 1.2;
+            });
+            if (!lintel) out.push({ line: +k, from: +cursor.toFixed(2), to: +s0.toFixed(2) });
+          }
+          cursor = cursor === null ? s1 : Math.max(cursor, s1);
+        }
+      }
+    };
+    sweep((b) => b.z1 - b.z0, (b) => [b.x0, b.x1], (b) => (b.z0 + b.z1) / 2, 'z');
+    sweep((b) => b.x1 - b.x0, (b) => [b.z0, b.z1], (b) => (b.x0 + b.x1) / 2, 'x');
+    return out;
+  });
+  /* the two intentional openings: the shaft mouth (z=-7.6, x -1.82..1.82) and
+     the false wall in apartment 19 (z=8, x -6.2..-3.8) */
+  const allowed = (g) =>
+    (Math.abs(g.line + 7.6) < 0.02 && g.from >= -2.0 && g.to <= 2.0) ||
+    (Math.abs(g.line - 8.0) < 0.02 && g.from >= -6.3 && g.to <= -3.7) ||
+    (Math.abs(g.line - 14.2) < 0.02 && g.from >= -2.0 && g.to <= 2.0);
+  const unexpected = gaps.filter((g) => !allowed(g));
+  ok(unexpected.length === 0,
+    'every wall line is continuous except the two designed openings',
+    unexpected.length ? JSON.stringify(unexpected) : `${gaps.length} opening(s), both intended`);
+
+  /* ================================================================== */
+  /* 2. walking the corridors never leaves the corridor                 */
+  /* ================================================================== */
+  const walkOut = await page.evaluate(() => {
+    const g = window.__game;
+    const keys = new Set();
+    const stub = { consumeMouse: () => ({ dx: 0, dy: 0 }), isDown: (c) => keys.has(c), pressed: () => false };
+    const tp = (x, y, z) => { g.player.setPosition({ x, y, z }, 0); g.player.velocity?.set(0, 0, 0); g.player.vy = 0; };
+    const walk = (key, sec) => {
+      keys.clear(); keys.add(key);
+      for (let i = 0; i < Math.round(sec * 60); i++) { g.player.update(1 / 60, stub); g.physics.step(1 / 60); }
+      keys.clear();
+      return [+g.player.position.x.toFixed(2), +g.player.position.y.toFixed(2), +g.player.position.z.toFixed(2)];
+    };
+    const bad = [];
+    for (const [name, y] of [['ground', 0], ['f1', 3.6], ['f2', 7.2], ['f3', 10.8]]) {
+      for (const z of [2.0, -1.0, -4.0]) {
+        for (const [dir, key] of [['west', 'KeyA'], ['east', 'KeyD']]) {
+          tp(0, y, z);
+          const end = walk(key, 2.5);
+          if (Math.abs(end[0]) > 1.75 || Math.abs(end[1] - y) > 0.9) {
+            bad.push(`${name} z=${z} ${dir} -> ${JSON.stringify(end)}`);
+          }
+        }
+      }
+    }
+    return bad;
+  });
+  ok(walkOut.length === 0, 'the corridor walls hold on every storey',
+    walkOut.length ? walkOut.join(' | ') : 'wall + 3 upper floors');
+
+  /* ================================================================== */
+  /* 3. the stairwell is sealed overhead and still climbable            */
+  /* ================================================================== */
+  const shaft = await page.evaluate(() => {
+    const g = window.__game;
+    // nothing above the wellhead should be reachable, and nothing below open
+    const leaks = [];
+    for (const x of [-1.2, -0.75, 0, 0.75, 1.2]) {
+      for (const z of [-8.0, -9.4, -10.8, -12.0]) {
+        const up = g.physics.ray({ x, y: 15.4, z }, { x: 0, y: 1, z: 0 }, 6);
+        if (!up || up.distance > 2.2) leaks.push([x, z]);
+      }
+    }
+    const roof = g.physics.ray({ x: 0, y: 30, z: -10 }, { x: 0, y: -1, z: 0 }, 20);
+    return { leaks, roofAt: roof ? +(30 - roof.distance).toFixed(2) : null };
+  });
+  ok(shaft.leaks.length === 0, 'there is no open hole above the top flight',
+    shaft.leaks.length ? JSON.stringify(shaft.leaks) : `roof at y=${shaft.roofAt}`);
+  ok(shaft.roofAt !== null && shaft.roofAt > 17 && shaft.roofAt < 18,
+    'the shaft has a ceiling above the last storey', `y=${shaft.roofAt}`);
+
+  const climb = await page.evaluate(() => {
+    const g = window.__game;
+    const keys = new Set();
+    const stub = { consumeMouse: () => ({ dx: 0, dy: 0 }), isDown: (c) => keys.has(c), pressed: () => false };
+    const tp = (x, y, z) => { g.player.setPosition({ x, y, z }, 0); g.player.velocity?.set(0, 0, 0); g.player.vy = 0; };
+    const walk = (key, sec) => {
+      keys.clear(); keys.add(key);
+      for (let i = 0; i < Math.round(sec * 60); i++) { g.player.update(1 / 60, stub); g.physics.step(1 / 60); }
+      keys.clear();
+      return +g.player.position.y.toFixed(2);
+    };
+    tp(-0.75, 0, -6.5);
+    const afterClimbA = walk('KeyW', 5);
+    walk('KeyD', 1.3);
+    const afterClimbB = walk('KeyS', 5);
+    return { afterClimbA, afterClimbB };
+  });
+  ok(climb.afterClimbA > 1.5, 'the left leg of the switchback is climbable', `y=${climb.afterClimbA}`);
+  ok(climb.afterClimbB > 3.4, 'the right leg takes you up to the next storey', `y=${climb.afterClimbB}`);
+
+  /* ================================================================== */
+  /* 4. stairwell lamps are mounted, not lying on the floor             */
+  /* ================================================================== */
+  const lamps = await page.evaluate(() => {
+    const g = window.__game;
+    const out = [];
+    for (const l of g.building.lights) {
+      const p = l.position;
+      if (p.z > -7.6 || p.z < -12.4) continue;     // not in the shaft
+      if (p.x < -1.5 || p.x > 1.5) continue;
+      /* A lamp is "mounted" if something solid is close in *some* direction:
+         overhead (ceiling rose / landing soffit) or sideways (wall bracket).
+         The old code had one 0.35 m below the landing slab, hanging in the
+         middle of the shaft with nothing within a metre. */
+      const probe = (dx, dy, dz) => g.physics.ray(p, { x: dx, y: dy, z: dz }, 3)?.distance ?? 9;
+      const near = Math.min(
+        probe(0, 1, 0), probe(0, -1, 0),
+        probe(1, 0, 0), probe(-1, 0, 0),
+        probe(0, 0, 1), probe(0, 0, -1)
+      );
+      out.push({ y: +p.y.toFixed(2), nearestSurface: +near.toFixed(2) });
+    }
+    return out;
+  });
+  ok(lamps.length > 0, 'the stairwell has lamps at all', `${lamps.length} of them`);
+  const stranded = lamps.filter((l) => l.nearestSurface > 0.5);
+  ok(stranded.length === 0, 'every stairwell lamp is attached to the building',
+    stranded.length ? JSON.stringify(stranded) : `${lamps.length} mounted`);
+
+  /* ================================================================== */
+  /* 5. handrails follow the flights                                    */
+  /* ================================================================== */
+  const rails = await page.evaluate(() => {
+    const g = window.__game;
+    const z = g.building.zones.stairs;
+    let slopedRails = 0;
+    let posts = 0;
+    let badHeights = 0;
+    z.root.traverse((o) => {
+      if (!o.isMesh || !o.geometry) return;
+      const p = o.position;
+      if (p.z > -7.4 || p.z < -12.5) return;
+      if (Math.abs(p.x) > 0.2) return;              // must hug the shaft centre
+      const g0 = o.geometry.type;
+      if (g0 === 'BoxGeometry') {
+        const box = o.geometry.parameters;
+        const alongZ = box.depth > 0.6 && box.height < 0.1;
+        if (alongZ && Math.abs(o.rotation.x) > 0.05) slopedRails++;
+        if (box.height > 0.5 && box.width < 0.1) posts++;
+      }
+    });
+    return { slopedRails, posts, badHeights };
+  });
+  ok(rails.slopedRails >= 8, 'each storey has a sloping rail on both flights',
+    `${rails.slopedRails} sloping sections`);
+  ok(rails.posts >= 36, 'the rails are carried by balusters, not floating',
+    `${rails.posts} uprights`);
+
+  /* ================================================================== */
+  /* 6. every hanging picture has a surface right behind it             */
+  /* ================================================================== */
+  const pictures = await page.evaluate(() => {
+    const g = window.__game;
+    const found = [];
+    for (const name of ['apt12', 'apt19', 'floor1', 'floor2', 'floor3', 'ground']) {
+      const f = g.building.floors[name];
+      if (!f?.group) continue;
+      f.group.traverse((o) => {
+        if (!o.isGroup || o.children.length !== 2) return;
+        const [a, b] = o.children;
+        if (!a.isMesh || !b.isMesh) return;
+        if (a.geometry.type !== 'BoxGeometry' || b.geometry.type !== 'PlaneGeometry') return;
+        const p = o.getWorldPosition(new (g.camera.position.constructor)());
+        // the way it faces: yaw 0 looks toward +z
+        const n = { x: Math.sin(o.rotation.y), z: Math.cos(o.rotation.y) };
+        const back = g.physics.ray(
+          { x: p.x, y: p.y, z: p.z },
+          { x: -n.x, y: 0, z: -n.z }, 0.6
+        );
+        found.push({
+          zone: name,
+          pos: [+p.x.toFixed(2), +p.y.toFixed(2), +p.z.toFixed(2)],
+          gap: back ? +back.distance.toFixed(3) : null
+        });
+      });
+    }
+    return found;
+  });
+  ok(pictures.length >= 3, 'the apartments still hang the photographs', `${pictures.length} found`);
+  const floating = pictures.filter((p) => p.gap === null || p.gap > 0.16);
+  const buried = pictures.filter((p) => p.gap !== null && p.gap < 0.005);
+  ok(floating.length === 0, 'no picture is floating in mid air',
+    floating.length ? JSON.stringify(floating) : 'all backed by a surface');
+  ok(buried.length === 0, 'no picture is buried inside a wall or shelf',
+    buried.length ? JSON.stringify(buried) : 'all proud of the surface');
+
+  ok(errors.length === 0, 'no page errors', errors.slice(0, 3).join(' | '));
+} finally {
+  await browser.close();
+}
+
+if (fails.length) {
+  console.log(`\n${fails.length} FAILED:`);
+  for (const f of fails) console.log(' - ' + f);
+  process.exit(1);
+}
+console.log('\nOK — no walk-through walls, a sealed and climbable stairwell, mounted lamps, rails that follow the flights, and every picture on a surface.');

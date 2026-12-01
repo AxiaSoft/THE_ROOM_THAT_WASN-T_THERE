@@ -213,6 +213,7 @@ A Playwright harness in `test/` drives the real build (software WebGL in headles
 | `node test/mobile-ui.mjs` | the pockets panel opens and closes by every route on a touch device |
 | `node test/doors.mjs` | all 21 doors sit inside their openings, swing clear of the walls, close fully, and shove the player out of a swing instead of jamming |
 | `node test/fusebox.mjs` | the basement fuse box is findable in the dark, honest about its state, opens, and takes the fuse — by mouse and by thumb |
+| `node test/geometry.mjs` | no walk-through walls anywhere in the building, the stairwell is sealed above the top flight and still climbable, every stairwell lamp is mounted, the handrails follow the flights, and every hanging picture has a surface behind it |
 
 All tests take `URL=` to point at another server and `CHROME_PATH=` to use a
 system Chromium instead of Playwright's download:
@@ -242,6 +243,47 @@ things used to be wrong with them:
   is a kinematic capsule and Rapier will not push one kinematic body with
   another, so the leaf now shoves them out of its arc in software and finishes
   the swing.
+
+## Environment integrity
+
+Four things were reported from play — stairwell walls you could walk through,
+lamps lying on the floor, handrails not in their places, and pictures in the
+apartments missing or floating. All four were real:
+
+- **walk-through walls.** The two flight faces at the mouth of the stair shaft
+  were drawn as solid concrete but only the *invisible* ramps carried colliders,
+  so you could walk through what looked like a wall and drop into the dead space
+  under the flight. (Same trick as the storey floors — fine over a hole, a trap
+  over a solid face.) Two walls were also simply never built: the living-room to
+  bedroom wall in apartment 12 stopped at x = 3.9 even though the bedroom runs to
+  8.8, leaving a 5 m hole, and apartment 19's hallway wall stopped at z = 5.0,
+  opening the child's bedroom into the hallway for half its length.
+- **the open top of the shaft.** The stairwell only rose as far as the floor-3
+  flight, leaving the well above it with no side walls and no ceiling — you could
+  look straight up the switchback into nothing. `sealStairWellhead()` now closes
+  every seam from the top flight to the roof, checked by raycasting upward from a
+  5 × 4 grid inside the shaft.
+- **lamps on the floor.** A "kicker" bulb sat 0.35 m above each landing, i.e.
+  *below* the landing slab, hanging in mid-air over the flight below with its
+  shade floating off the bulb. The landing pendants had the same problem from the
+  other side: the shaft is an open well, so there was no ceiling to hang them
+  from. Both are wall-bracketed now.
+- **the handrails.** They were nine loose 0.9 m bars pinned to x = 0.02 — the
+  centre line of the shaft, down the middle of the central partition — at heights
+  that did not follow the treads. Replaced with a continuous sloping top rail on
+  both legs of every flight, balusters down to the treads, a newel post at each
+  foot, and a level rail around each landing.
+- **floating pictures.** `pictureFrame()` now stands off its mounting surface
+  along its facing normal, and the call sites were corrected: one photograph hung
+  6 cm into the air off a hallway wall, one was buried inside the shelf it was
+  supposed to stand on, one was sunk into the living-room wall, and a third sat
+  in the middle of the wall that was missing.
+
+`test/geometry.mjs` walks the corridor on four storeys, groups every collider into
+wall lines looking for unexplained gaps, raycasts the shaft for the missing
+ceiling, climbs both legs of the switchback, probes every stairwell lamp for a
+surface within half a metre, counts the rails and balusters, and checks every
+hanging picture for a surface behind it — and for being *outside* it.
 
 ## The fuse box
 

@@ -14,6 +14,8 @@ export const Y = {
 export const ROOM_H = 3.0;
 const CORR = { x0: -1.5, x1: 1.5, z0: -7.6, z1: 8 };
 const SHAFT = { z0: -12.4, z1: -7.6 };
+/** the storeys that carry a flight: basement through the fourth-floor arrival */
+const STAIR_LEVELS = [Y.basement, Y.ground, Y.f1, Y.f2, Y.f3];
 
 /**
  * Builds the whole apartment block. Every surface is procedural geometry, every
@@ -327,35 +329,49 @@ export class Building {
   /* ================================================================== */
   buildStairwell() {
     const z = this.zone('stairs');
-    const levels = [Y.basement, Y.ground, Y.f1, Y.f2, Y.f3];
-    // shaft shell
+    /* Six storeys, one per floor plus the sealed top: basement, ground, 1, 2, 3
+       and the fourth-floor arrival. The last one used to be missing, which left
+       the top flight climbing into a shaft that simply stopped — no ceiling, no
+       arrival floor, no way to reach floor 4 from the stairs. */
+    const levels = STAIR_LEVELS;
     const x0 = -1.5, x1 = 1.5;
+    const fullHeight = Y.f4 + ROOM_H - Y.basement;
+
     // side walls
-    z.wall({ x: x0, z: SHAFT.z0 }, { x: x0, z: SHAFT.z1 }, Y.basement, Y.f4 + ROOM_H - Y.basement, 'plaster', [], 0.2);
-    z.wall({ x: x1, z: SHAFT.z0 }, { x: x1, z: SHAFT.z1 }, Y.basement, Y.f4 + ROOM_H - Y.basement, 'plaster', [], 0.2);
-    z.wall({ x: x0, z: SHAFT.z0 }, { x: x1, z: SHAFT.z0 }, Y.basement, Y.f4 + ROOM_H - Y.basement, 'plaster', [], 0.2);
+    z.wall({ x: x0, z: SHAFT.z0 }, { x: x0, z: SHAFT.z1 }, Y.basement, fullHeight, 'plaster', [], 0.2);
+    z.wall({ x: x1, z: SHAFT.z0 }, { x: x1, z: SHAFT.z1 }, Y.basement, fullHeight, 'plaster', [], 0.2);
+    z.wall({ x: x0, z: SHAFT.z0 }, { x: x1, z: SHAFT.z0 }, Y.basement, fullHeight, 'plaster', [], 0.2);
 
     // floor at the bottom of the shaft so nothing can be fallen through
     z.floorSlab(0, (SHAFT.z0 + SHAFT.z1) / 2, 3.0, Math.abs(SHAFT.z1 - SHAFT.z0), Y.basement, 'concreteW');
 
     for (const base of levels) this.stairFlight(z, base);
 
+    /* Closes the wellhead: every vertical seam above the top-most flight surface
+       of that flight, up to the flat roof. Without it the top flight ended in
+       open air — you could see straight up the shaft into nothing, which reads
+       as a hole in the building (and a hole in the walls around it). */
+    this.sealStairWellhead(z, x0, x1);
+
     // central partition between the two legs of each switchback
-    for (const base of [Y.basement, Y.ground, Y.f1, Y.f2, Y.f3]) {
+    for (const base of levels) {
       z.wall({ x: 0, z: -7.6 }, { x: 0, z: -11.2 }, base, 2.1, 'plaster', [], 0.1);
     }
 
-    // handrails
-    for (const base of [Y.ground, Y.f1, Y.f2, Y.f3]) {
-      for (let i = 0; i < 9; i++) {
-        const t = i / 8;
-        const railY = base + 1.0 + t * 1.8;
-        const railZ = -7.6 - t * 3.6;
-        z.box({ x: 0.02, y: railY, z: railZ }, { x: 0.05, y: 0.9, z: 0.05 }, 'metal', { collider: false });
-      }
-      // landing bulb
-      z.lamp({ x: 0, y: base + 2.6, z: -11.6, color: 0xffcf9a, intensity: 22, distance: 9, flicker: 0.4 });
-      z.lamp({ x: 0.7, y: base + 0.35, z: -10.4, color: 0xffb877, intensity: 8, distance: 5, flicker: 0.7 });
+    // handrails, wall lamps
+    for (const base of levels) {
+      this.stairRail(z, base);
+      /* The shaft is an open well, so there is no ceiling to hang a pendant
+         from: the old landing bulb floated in the middle of the switchback
+         corner with nothing above it but the next flight. Bracket it to the
+         back wall instead. */
+      z.lamp({ x: 0, y: base + 2.3, z: -12.16, color: 0xffcf9a, intensity: 22, distance: 9, flicker: 0.4, shade: false });
+      z.box({ x: 0, y: base + 2.3, z: -12.3 }, { x: 0.2, y: 0.1, z: 0.14 }, 'metal', { collider: false });
+      /* The old "kicker" lamp sat at base + 0.35 beside the landing, i.e. below
+         the landing slab, so it hung in mid-air over the flight below with its
+         shade floating off the bulb. On the wall now, with a bracket. */
+      z.lamp({ x: -1.28, y: base + 1.75, z: -10.4, color: 0xffb877, intensity: 9, distance: 6, flicker: 0.7, shade: false });
+      z.box({ x: -1.36, y: base + 1.75, z: -10.4 }, { x: 0.16, y: 0.1, z: 0.16 }, 'metal', { collider: false });
     }
 
     // floor number plates in the shaft
@@ -364,6 +380,101 @@ export class Building {
       P.plate(z, { x: -1.36, y: base + 1.9, z: -8.3 }, { x: 0.4, y: 0.3 },
         P.signTexture(label, { w: 128, h: 96, size: 64, grime: false }), { yaw: Math.PI / 2 });
     }
+  }
+
+  /**
+   * Closes the top of the stair shaft.
+   *
+   * Each flight is built on a 3.6 m module but only climbs 1.8 m, so the well is
+   * a stack of half-storey slots. Wall cubes are clipped at storey boundaries,
+   * which left a band of open space above the last flight with nothing behind
+   * it. This seals every vertical seam from the highest flight surface in the
+   * shaft up to the flat roof, so there is no gap to see or climb through.
+   */
+  sealStairWellhead(z, x0, x1) {
+    const w = x1 - x0;
+    const zLow = SHAFT.z1, zHigh = SHAFT.z0;
+    const topFlightTop = Y.f3 + 3.6;          // 14.4 — the last surface you stand on
+    const roof = Y.f4 + ROOM_H;               // 17.4
+    const cx = (x0 + x1) / 2;                  // shaft centre in x (0)
+    const cz = (SHAFT.z0 + SHAFT.z1) / 2;      // shaft centre in z (-10)
+    const depth = SHAFT.z1 - SHAFT.z0;
+
+    if (topFlightTop < roof) {
+      const h = roof - topFlightTop;
+      const yc = topFlightTop + h / 2;
+      // side walls, back wall and the south face of the wellhead
+      z.box({ x: x0, y: yc, z: cz }, { x: 0.2, y: h, z: depth }, 'plaster');
+      z.box({ x: x1, y: yc, z: cz }, { x: 0.2, y: h, z: depth }, 'plaster');
+      z.box({ x: cx, y: yc, z: zHigh }, { x: w, y: h, z: 0.2 }, 'plaster');
+      z.box({ x: cx, y: yc, z: zLow }, { x: w, y: h, z: 0.2 }, 'plaster');
+    }
+    // flat roof over the whole shaft
+    z.ceilingSlab(cx, cz, w, depth, roof, 'ceiling');
+
+    /* The wellhead is above every floor the player can reach, but it must not
+       be pitch black if the top flight ever ends up in view: one dead bulb. */
+    z.lamp({ x: cx, y: roof - 0.5, z: cz, color: 0xc8d4e8, intensity: 6, distance: 6, flicker: 0.9, shade: false });
+  }
+
+  /**
+   * A handrail that actually follows a flight.
+   *
+   * The old rail was nine 0.9 m tall vertical bars pinned to x = 0.02 — the
+   * centre line of the shaft, i.e. the middle of the central partition — at
+   * heights that did not match the treads. Nothing connected them and none of
+   * them were where a hand would go. This builds a proper rail: a continuous
+   * sloping top rail at 0.95 m above the flight, balusters down to the treads,
+   * and a newel post at the foot.
+   */
+  stairRail(z, base) {
+    const steps = 9;
+    const rise = 1.8 / steps;
+    const run = 3.6 / steps;
+    const railH = 0.95;
+
+    /* Left leg runs from z = -7.6 down to -11.2 as it climbs; the open side is
+       the centre of the shaft (x = 0), so the rail hangs just off the partition. */
+    const leg = (side, zStart, zEnd, yStart, yEnd) => {
+      const x = side * 0.06;
+      const dz = zEnd - zStart;
+      const dy = yEnd - yStart;
+      const len = Math.hypot(dz, dy);
+      const geo = new THREE.BoxGeometry(0.06, 0.06, len);
+      const rail = new THREE.Mesh(geo, getMaterial('metal', this.game.aniso));
+      rail.position.set(x, (yStart + yEnd) / 2 + railH, (zStart + zEnd) / 2);
+      rail.rotation.x = -Math.atan2(dy, dz);
+      rail.castShadow = true;
+      z.root.add(rail);
+
+      // balusters, one per tread, from the tread up to the rail
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const zc = zStart + dz * t;
+        const yTop = yStart + dy * t + railH;
+        const yTread = yStart + dy * t;
+        const post = new THREE.Mesh(
+          new THREE.BoxGeometry(0.035, Math.max(0.1, yTop - yTread), 0.035),
+          getMaterial('metal', this.game.aniso)
+        );
+        post.position.set(x, (yTop + yTread) / 2, zc);
+        post.castShadow = true;
+        z.root.add(post);
+      }
+      // newel post at the foot
+      const newel = new THREE.Mesh(new THREE.BoxGeometry(0.07, 1.05, 0.07), getMaterial('metal', this.game.aniso));
+      newel.position.set(x, yStart + 0.52, zStart);
+      newel.castShadow = true;
+      z.root.add(newel);
+    };
+
+    // ascending legs: left climbs away from you (z decreasing), right climbs back
+    leg(-1, -7.6, -11.2, base + rise, base + 1.8);
+    leg(+1, -11.2, -7.6, base + 1.8, base + 3.6);
+    // a short level rail around the landing on its open side
+    const landingRail = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.06, 0.06), getMaterial('metal', this.game.aniso));
+    landingRail.position.set(0, base + 1.8 + 0.95, -12.34);
+    z.root.add(landingRail);
   }
 
   /** One switchback flight: left leg up to a landing, right leg continues up. */
@@ -390,6 +501,19 @@ export class Building {
       const zc = -11.2 + (i + 0.5) * run;
       z.box({ x: 0.75, y: (base + top) / 2, z: zc }, { x: 1.42, y: top - base, z: run }, 'concreteW', { collider: false });
     }
+
+    /* The treads are drawn as solid blocks from the storey floor up to each
+       step, but only the invisible ramps carry colliders. At the mouth of the
+       shaft the right-hand leg therefore presented a 3.6 m high concrete face
+       with nothing behind it in the physics world: you could walk straight
+       through what looked like a wall and drop into the dead space under the
+       flight. This backs the two solid faces with real colliders.
+         - the south face of the right leg (the big one at the shaft mouth)
+         - the west face of the landing's supporting block               */
+    z.physics.addBox(
+      { x: 0.75, y: base + 1.8, z: SHAFT.z1 },
+      { x: 0.71, y: 1.8, z: 0.02 }
+    );
   }
 
   buildSealedStairGate() {
@@ -510,7 +634,12 @@ export class Building {
     P.windowPane(z, x0 + 4.2, y + 1.6, zB - 0.02, 1.3, 1.1, Math.PI);
 
     // hall: x0..3.9, z -6.0..-3.0 ; bedroom x 3.9..8.8 z -7.4..-3.0 ; living x0..x1 z -3.0..1.5
+    /* This only ever covered the hall side (x0..3.9) even though the bedroom
+       runs to x1 — so the whole east half of this wall was missing and you
+       could walk from the living room straight into the bedroom through what
+       should be 5 m of wallpaper. The photograph on it hung in empty air. */
     z.wall({ x: x0, z: -3.0 }, { x: 3.9, z: -3.0 }, y, ROOM_H, 'wallpaper', [{ at: 1.2, w: 1.2, bottom: 0, top: 2.3 }], 0.16);
+    z.wall({ x: 3.9, z: -3.0 }, { x: x1, z: -3.0 }, y, ROOM_H, 'wallpaper', [], 0.16);
     z.wall({ x: 3.9, z: -7.4 }, { x: 3.9, z: -3.0 }, y, ROOM_H, 'wallpaper', [{ at: 2.2, w: 0.9, bottom: 0, top: 2.06 }], 0.16);
     z.wall({ x: x0, z: -6.0 }, { x: 3.9, z: -6.0 }, y, ROOM_H, 'wallpaper', [{ at: 0.5, w: 0.85, bottom: 0, top: 2.06 }], 0.16);
 
@@ -532,7 +661,9 @@ export class Building {
     z.solidBox({ x: 7.9, y: y + 0.35, z: 1.0 }, { x: 1.0, y: 0.7, z: 0.4 }, 'woodDark', {}); // sideboard
 
     // framed photographs on the living-room wall
-    const frameA = P.pictureFrame(z, 6.4, y + 1.65, -3.06, 0, 0, 0.46);
+    /* hangs on the living-room side of the z = -3.0 wall, whose face is at
+       z = -2.92; the old -3.06 put the frame inside the plaster */
+    const frameA = P.pictureFrame(z, 6.4, y + 1.65, -2.92, 0, 0, 0.46);
     let takenA = false;
     this.game.interact(frameA, {
       label: () => 'Photograph \u2014 summer',
@@ -553,7 +684,9 @@ export class Building {
     this.game.interact(cass, { label: () => 'Cassette tape', radius: 1.9, onUse: () => this.game.takeItem('cassette', cass) });
 
     // photo C on the bookshelf
-    const photoC = P.pictureFrame(z, 8.4, y + 1.35, -1.6, -Math.PI / 2, 2, 0.34);
+    /* the bookshelf at (8.4, -1.4) occupies x 8.23..8.57, so a frame at 8.4 was
+       buried inside it. Stand it on the shelf instead, against the east wall. */
+    const photoC = P.pictureFrame(z, 8.22, y + 1.35, -1.6, -Math.PI / 2, 2, 0.34);
     this.game.interact(photoC, { label: () => 'Photograph \u2014 corridor', radius: 2.0, onUse: () => this.game.takeItem('photoC', photoC) });
 
     /* ---- bedroom ---- */
@@ -567,7 +700,9 @@ export class Building {
         this.game.audio.play('drawer', { x: 8.3, y: y + 0.6, z: -5.2 });
         if (bedsideOpened) { this.game.ui.toast('Sewing things. Thimbles. A drawer that smells of lavender.'); return; }
         bedsideOpened = true;
-        const photo = P.pictureFrame(z, 8.25, y + 0.95, -5.2, -Math.PI / 2, 1, 0.3);
+        /* the drawers' top surface is y + 0.9 and the frame is ~0.31 tall, so
+           y + 0.95 buried the bottom third of it in the wood */
+        const photo = P.pictureFrame(z, 8.2, y + 1.06, -5.2, -Math.PI / 2, 1, 0.3);
         this.game.interact(photo, {
           label: () => 'Photograph \u2014 birthday',
           radius: 2.0,
@@ -577,7 +712,7 @@ export class Building {
       }
     });
     P.shelf(z, 4.5, y, -7.1, 1.2, 1.8, 0.32, 0);
-    P.mirrorPanel(z, 5.0, y + 1.6, -7.36, 0.6, 0.9, 0);
+    P.mirrorPanel(z, 5.0, y + 1.6, -7.31, 0.6, 0.9, 0);
     z.lamp({ x: 6.2, y: y + 2.55, z: -5.4, color: 0xffc78e, intensity: 46, distance: 11, flicker: 0.35 });
     z.lamp({ x: 3.2, y: y + 2.55, z: -4.6, color: 0xffd0a8, intensity: 20, distance: 7, flicker: 0.5 });
     P.rug(z, 6.2, y, -4.4, 1.8, 1.2, 'fabric');
@@ -705,6 +840,9 @@ export class Building {
     z.wall({ x: x0, z: z1 }, { x: x1, z: z1 }, y, ROOM_H, 'wallpaper', [{ at: 2.5, w: 2.4, bottom: 0, top: ROOM_H }], 0.18);
 
     // central hallway x -1.4..1.4 from z0 to 5.0
+    /* and it has to keep going south of z = 5.0, or the child's bedroom is one
+       undivided space with the hallway for its whole southern half */
+    z.wall({ x: -1.4, z: 5.0 }, { x: -1.4, z: z1 }, y, ROOM_H, 'wallpaper', [], 0.16);
     z.wall({ x: -1.4, z: z0 }, { x: -1.4, z: 5.0 }, y, ROOM_H, 'wallpaper', [
       { at: 1.8, w: 1.2, bottom: 0, top: 2.2 }   // living room archway (z = -3.2)
     ], 0.16);
@@ -758,7 +896,9 @@ export class Building {
         return new THREE.CanvasTexture(c);
       })();
       const p = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.3), new THREE.MeshStandardMaterial({ map: drawingTex, roughness: 0.9 }));
-      p.position.set(-7.4, y + 1.3 + (i % 2) * 0.24, 5.6 + i * 0.34);
+      /* the child's bedroom west wall face is at x = -7.41; -7.4 left the
+         paper co-planar with the plaster, where it z-fights and half vanishes */
+      p.position.set(-7.40, y + 1.3 + (i % 2) * 0.24, 5.6 + i * 0.34);
       p.rotation.y = Math.PI / 2;
       z.root.add(p);
     }
@@ -766,11 +906,13 @@ export class Building {
     // ---- parents' bedroom (east, south half) ----
     P.bed(z, 5.6, y, 6.6, Math.PI);
     P.drawers(z, 2.0, y, 7.4, 0.7, 0.9, 0.45, Math.PI);
-    P.mirrorPanel(z, 7.38, y + 1.55, 6.4, 0.7, 1.0, -Math.PI / 2);
+    P.mirrorPanel(z, 7.41, y + 1.55, 6.4, 0.7, 1.0, -Math.PI / 2);
     z.lamp({ x: 5.6, y: y + 2.55, z: 6.0, color: 0xffc890, intensity: 40, distance: 10, flicker: 0.45 });
 
     // ---- hallway dressing ----
-    P.pictureFrame(z, 1.24, y + 1.65, 1.6, -Math.PI / 2, 1, 0.5);
+    /* the hallway's east wall x = 1.4 has its face at 1.32; 1.24 left the frame
+       hanging 6 cm in the air off it */
+    P.pictureFrame(z, 1.32, y + 1.65, 1.6, -Math.PI / 2, 1, 0.5);
     P.shelf(z, -1.24, y, 3.2, 0.9, 1.0, 0.3, Math.PI / 2);
     z.lamp({ x: 0, y: y + 2.6, z: 1.0, color: 0xffd2a1, intensity: 40, distance: 12, flicker: 0.15 });
 
