@@ -9,6 +9,55 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 <title>THE ROOM THAT WASN'T THERE</title>
 <link rel="stylesheet" href="./src/styles.css" />
+<!--
+  This page is served straight from the repository by GitHub Pages, so there
+  is no bundler to resolve bare module specifiers. `npm run vendor` copies the
+  dependencies into ./vendor and this import map points at them.
+  Keep it in sync with tools/vendor.mjs.
+-->
+<script type="importmap">
+{
+  "imports": {
+    "three": "./vendor/three/three.module.min.js",
+    "three/examples/jsm/": "./vendor/three/examples/jsm/",
+    "@dimforge/rapier3d-compat": "./vendor/rapier/rapier.es.js"
+  }
+}
+</script>
+<script>
+/*
+  A module that fails to load never reaches main.js, so nothing would ever
+  replace the loading screen. Keep an eye on the console instead.
+*/
+(function () {
+  function fail(msg) {
+    var loading = document.getElementById('loading');
+    var fatal = document.getElementById('fatal');
+    var el = document.getElementById('fatalMsg');
+    if (!fatal || fatal.classList.contains('hidden') === false) return;
+    if (el && msg) el.textContent = msg;
+    if (loading) loading.classList.add('hidden');
+    fatal.classList.remove('hidden');
+  }
+  window.addEventListener('error', function (e) {
+    var t = e.target;
+    if (t && t !== window && (t.tagName === 'SCRIPT' || t.tagName === 'LINK')) {
+      fail('A game file failed to load: ' + (t.src || t.href));
+    }
+  }, true);
+  window.addEventListener('unhandledrejection', function (e) {
+    var msg = e.reason && e.reason.message ? e.reason.message : String(e.reason);
+    if (/import|module|fetch|specifier/i.test(msg)) fail('A game module failed to load: ' + msg);
+  });
+  window.setTimeout(function () {
+    // main.js exposes window.__game as soon as the module has executed, long
+    // before boot() finishes. If it is still undefined the module never loaded.
+    if (window.__game) return;
+    fail('The game modules did not load. If this repository was just updated, re-run "npm run vendor" and commit the vendor/ folder.');
+  }, 20000);
+})();
+</script>
+
 </head>
 <body>
 <canvas id="gl"></canvas>

@@ -10,24 +10,67 @@ Built with **Three.js** (WebGL), **Rapier** physics, the **Web Audio API** (full
 
 ## Running it
 
+### Play it online
+
+**https://axiasoft.github.io/THE_ROOM_THAT_WASN-T_THERE/** — the game is served
+straight from this repository by GitHub Pages.
+
+### Run it locally
+
 ```bash
-npm install
-npm start          # builds if needed, serves on http://localhost:8080
+npm install        # only needed once, to fetch the dependencies
+npm run vendor     # copies them into ./vendor (already committed)
+npm start          # serves the repository root on http://localhost:8080
 ```
+
+`npm start` serves exactly what GitHub Pages serves, so what you see locally is
+what visitors get online.
 
 Other entry points:
 
 | command | what it does |
 | --- | --- |
 | `npm run dev` | Vite dev server on `0.0.0.0:8080` with HMR |
-| `npm run build` | production build into `dist/` |
-| `npm start` | builds if `dist/` is missing, then serves `dist/` (`PORT` env respected) |
+| `npm run build` | optional bundled build into `dist/` |
+| `npm run vendor` | refresh `vendor/` after upgrading `three` or Rapier |
+| `npm run prepare:pages` | `vendor` + the static audit described below |
+| `npm start` | serve the repository root (`PORT` env respected) |
+| `npm run serve` | same thing with `python3 -m http.server` |
 
 Open the URL, click **NEW GAME**, click once more to capture the mouse. That's it — you are in the game.
 
 **On a phone or tablet** the same URL detects the touch screen and swaps in a mobile control layer — no keyboard, no pointer lock, nothing to install. Full details below.
 
 **Requirements:** any browser with WebGL 2 (Chrome, Edge, Firefox, Safari 16+, Android Chrome 90+). If WebGL cannot start, the game shows a proper "THE BUILDING IS DARK" diagnostic screen instead of a black canvas. Headphones strongly recommended: the audio is binaural-ish positional.
+
+---
+
+## How the GitHub Pages deployment works
+
+There is **no build step and no GitHub Actions workflow** to keep alive. Pages
+publishes the `main` branch as-is, and the page loads `./src/main.js` directly as
+an ES module.
+
+That only works because of two things:
+
+1. **`vendor/`** — the third-party modules the game imports (`three`, Rapier and
+   the handful of `three/examples/jsm` files it uses), copied out of
+   `node_modules` and committed. Regenerate it with `npm run vendor`.
+2. **The import map in `index.html`** — browsers refuse to resolve bare
+   specifiers like `"three"` or `"@dimforge/rapier3d-compat"` on their own, so
+   the map points them at `./vendor/…`.
+
+If either one goes missing, `main.js` never executes and the page sits on the
+loading screen forever. `npm run prepare:pages` (or `node tools/check-pages.mjs`)
+walks the real module graph and fails loudly on:
+
+* bare specifiers with no import-map entry
+* import-map targets or relative imports that point at files which do not exist
+* any reference to `node_modules/`, which Pages does not serve
+* a missing module entry point in `index.html`
+
+Run it before you push. It takes a fraction of a second and it is the difference
+between a playable link and a stuck loading screen.
 
 ---
 
