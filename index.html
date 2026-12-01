@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<meta name="theme-color" content="#060505" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<title>THE ROOM THAT WASN'T THERE</title>
+<link rel="stylesheet" href="./src/styles.css" />
+</head>
+<body>
+<canvas id="gl"></canvas>
+
+<!-- ============ LOADING ============ -->
+<div id="loading" class="screen">
+  <div class="load-inner">
+    <div class="load-title">THE ROOM<br /><span>THAT WASN&rsquo;T THERE</span></div>
+    <div class="load-bar"><i id="loadFill"></i></div>
+    <div class="load-status" id="loadStatus">Initialising renderer…</div>
+    <div class="load-tip" id="loadTip">Tip: Press F to use the flashlight.</div>
+  </div>
+</div>
+
+<!-- ============ FATAL ============ -->
+<div id="fatal" class="screen hidden">
+  <div class="fatal-inner">
+    <h1>THE BUILDING IS DARK</h1>
+    <p id="fatalMsg">WebGL could not be initialised on this system.</p>
+    <p class="fatal-hint">Try enabling hardware acceleration in your browser, updating your graphics driver, or using a recent version of Chrome, Edge or Firefox on desktop.</p>
+  </div>
+</div>
+
+<!-- ============ MAIN MENU ============ -->
+<div id="menu" class="screen hidden">
+  <div class="menu-vignette"></div>
+  <div class="menu-inner">
+    <div class="menu-titles">
+      <div class="menu-kicker">A PSYCHOLOGICAL HORROR</div>
+      <h1 class="menu-title">THE ROOM<br /><span>THAT WASN&rsquo;T THERE</span></h1>
+      <div class="menu-rule"></div>
+      <p class="menu-blurb">The building has eighteen apartments.<br />You have inherited the nineteenth.</p>
+    </div>
+    <nav class="menu-nav" id="menuNav">
+      <button class="mbtn" data-act="new"><span class="mb-key">01</span><span class="mb-label">NEW GAME</span></button>
+      <button class="mbtn" data-act="continue"><span class="mb-key">02</span><span class="mb-label">CONTINUE</span></button>
+      <button class="mbtn" data-act="settings"><span class="mb-key">03</span><span class="mb-label">SETTINGS</span></button>
+      <button class="mbtn" data-act="quit"><span class="mb-key">04</span><span class="mb-label">QUIT</span></button>
+    </nav>
+    <div class="menu-foot">
+      <span id="menuHint">CLICK TO BEGIN &nbsp;·&nbsp; HEADPHONES RECOMMENDED</span>
+      <span id="menuSaveInfo" class="menu-save"></span>
+    </div>
+  </div>
+</div>
+
+<!-- ============ HUD ============ -->
+<div id="hud" class="hidden">
+  <div id="crosshair"><i></i></div>
+  <div id="objective">
+    <div class="obj-label">OBJECTIVE</div>
+    <div class="obj-text" id="objText">Find your grandmother's apartment.</div>
+  </div>
+  <div id="prompt"><kbd>E</kbd><span id="promptText"></span></div>
+  <div id="subtitle"></div>
+  <div id="flashIcon" class="hidden">FLASHLIGHT <b>OFF</b></div>
+  <div id="toast"></div>
+  <div id="chapter" class="hidden">
+    <div class="ch-num" id="chNum">CHAPTER I</div>
+    <div class="ch-name" id="chName">THE ARRIVAL</div>
+    <div class="ch-rule"></div>
+  </div>
+  <div id="fadeout"></div>
+  <div id="damage"></div>
+</div>
+
+<!-- ============ INVENTORY ============ -->
+<div id="inventory" class="overlay hidden">
+  <div class="inv-wrap">
+    <div class="inv-head">
+      <span class="inv-title">POCKETS</span>
+      <span class="inv-hint" id="invHint">TAB to close · click an item to examine</span>
+    </div>
+    <div class="inv-grid" id="invGrid"></div>
+    <div class="inv-detail" id="invDetail">
+      <div class="inv-detail-empty">Nothing selected.</div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ DOCUMENT READER ============ -->
+<div id="reader" class="overlay hidden">
+  <div class="paper" id="paper">
+    <div class="paper-head" id="paperHead"></div>
+    <div class="paper-body" id="paperBody"></div>
+    <div class="paper-foot" id="paperFoot">[E] or click to put it away</div>
+  </div>
+</div>
+
+<!-- ============ KEYPAD / LOCK ============ -->
+<div id="lock" class="overlay hidden">
+  <div class="lock-wrap">
+    <div class="lock-title" id="lockTitle">CABINET LOCK</div>
+    <div class="lock-sub" id="lockSub">Three dials. Turn them to the numbers you found.</div>
+    <div class="dials" id="dials"></div>
+    <div class="lock-actions">
+      <button class="btn" id="lockTry">TRY</button>
+      <button class="btn ghost" id="lockCancel">BACK</button>
+    </div>
+    <div class="lock-msg" id="lockMsg"></div>
+  </div>
+</div>
+
+<!-- ============ CASSETTE PLAYER ============ -->
+<div id="cassette" class="overlay hidden">
+  <div class="cass-wrap">
+    <div class="cass-body">
+      <div class="cass-reels"><i id="reelL"></i><i id="reelR"></i></div>
+      <div class="cass-label" id="cassLabel">SIDE A — "FOR THE BOY"</div>
+      <div class="cass-buttons">
+        <button class="cbtn" id="cassPlay">&#9654; PLAY</button>
+        <button class="cbtn" id="cassStop">&#9632; STOP</button>
+        <button class="cbtn ghost" id="cassClose">CLOSE</button>
+      </div>
+      <div class="cass-time" id="cassTime">00:00</div>
+    </div>
+    <div class="cass-transcript" id="cassTranscript"></div>
+  </div>
+</div>
+
+<!-- ============ SETTINGS ============ -->
+<div id="settings" class="overlay hidden">
+  <div class="set-wrap">
+    <h2>SETTINGS</h2>
+    <div class="set-grid">
+      <label>Master volume <input type="range" id="sMaster" min="0" max="100" value="80" /></label>
+      <label>Ambience <input type="range" id="sAmb" min="0" max="100" value="70" /></label>
+      <label>Spatial / SFX <input type="range" id="sSfx" min="0" max="100" value="85" /></label>
+      <label>Mouse sensitivity <input type="range" id="sSens" min="20" max="300" value="100" /></label>
+      <label>Field of view <input type="range" id="sFov" min="60" max="100" value="72" /></label>
+      <label>Graphics quality
+        <select id="sQuality">
+          <option value="mobile">MOBILE — battery saver</option>
+          <option value="low">LOW — fastest</option>
+          <option value="medium">MEDIUM</option>
+          <option value="high" selected>HIGH</option>
+          <option value="ultra">ULTRA</option>
+        </select>
+      </label>
+      <label>Film grain &amp; grade <input type="checkbox" id="sPost" checked /></label>
+      <label>Head bob <input type="checkbox" id="sBob" checked /></label>
+      <label>Invert mouse Y <input type="checkbox" id="sInvertY" /></label>
+      <label>Subtitles <input type="checkbox" id="sSubs" checked /></label>
+    </div>
+    <div class="set-foot">
+      <button class="btn" id="setBack">BACK</button>
+      <button class="btn ghost danger" id="setWipe">DELETE SAVE</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ PAUSE ============ -->
+<div id="pause" class="overlay hidden">
+  <div class="pause-wrap">
+    <h2>PAUSED</h2>
+    <div class="pause-note">The building waits.</div>
+    <div class="pause-actions">
+      <button class="btn" id="pResume">RESUME</button>
+      <button class="btn ghost" id="pSave">SAVE &amp; QUIT TO MENU</button>
+      <button class="btn ghost" id="pSettings">SETTINGS</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ ENDING ============ -->
+<div id="ending" class="screen hidden">
+  <div class="end-inner">
+    <div class="end-kicker" id="endKicker">ENDING</div>
+    <h1 id="endTitle">THE END</h1>
+    <div class="end-text" id="endText"></div>
+    <div class="end-stats" id="endStats"></div>
+    <button class="btn" id="endBack">RETURN TO THE STREET</button>
+  </div>
+</div>
+
+<div id="clickToPlay" class="hidden"><span>CLICK TO LOOK AROUND</span></div>
+
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>

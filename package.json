@@ -1,0 +1,21 @@
+{
+  "name": "the-room-that-wasnt-there",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "The Room That Wasn't There - a 3D first-person psychological horror game (Three.js + Rapier)",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 8080",
+    "build": "vite build",
+    "serve": "python3 -m http.server 8080 --bind 0.0.0.0 --directory dist",
+    "start": "node serve.mjs"
+  },
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "^0.14.0",
+    "three": "^0.169.0"
+  },
+  "devDependencies": {
+    "playwright": "^1.48.2",
+    "vite": "^5.4.11"
+  }
+}

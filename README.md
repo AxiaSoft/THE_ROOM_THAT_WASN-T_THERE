@@ -1,0 +1,177 @@
+# THE ROOM THAT WASN'T THERE
+
+A complete, playable first-person psychological horror game that runs in the browser. No landing page, no placeholders — clicking **NEW GAME** puts you on the pavement outside a building with eighteen apartments and one that should not exist.
+
+Built with **Three.js** (WebGL), **Rapier** physics, the **Web Audio API** (fully procedural, positional audio) and the **Pointer Lock API**. Every texture, mesh, sound and line of text is generated at runtime or shipped in the source — there are no external asset files.
+
+![Main menu](docs/menu.png)
+
+---
+
+## Running it
+
+```bash
+npm install
+npm start          # builds if needed, serves on http://localhost:8080
+```
+
+Other entry points:
+
+| command | what it does |
+| --- | --- |
+| `npm run dev` | Vite dev server on `0.0.0.0:8080` with HMR |
+| `npm run build` | production build into `dist/` |
+| `npm start` | builds if `dist/` is missing, then serves `dist/` (`PORT` env respected) |
+
+Open the URL, click **NEW GAME**, click once more to capture the mouse. That's it — you are in the game.
+
+**On a phone or tablet** the same URL detects the touch screen and swaps in a mobile control layer — no keyboard, no pointer lock, nothing to install. Full details below.
+
+**Requirements:** any browser with WebGL 2 (Chrome, Edge, Firefox, Safari 16+, Android Chrome 90+). If WebGL cannot start, the game shows a proper "THE BUILDING IS DARK" diagnostic screen instead of a black canvas. Headphones strongly recommended: the audio is binaural-ish positional.
+
+---
+
+## Controls
+
+| key | action |
+| --- | --- |
+| `W A S D` | walk |
+| mouse | look |
+| `SHIFT` | sprint |
+| `CTRL` / `C` | crouch |
+| `E` | interact / confirm |
+| `F` | flashlight |
+| `TAB` | inventory (click an item to examine it) |
+| `ESC` | pause · close document · release mouse |
+| mouse wheel | scroll documents |
+
+Everything the game asks of you is reachable with keyboard + mouse only.
+
+---
+
+## On a phone
+
+![Mobile, landscape](docs/mobile-landscape.png)
+
+The game runs at the same URL on touch devices. It detects a coarse pointer / touch screen and switches on an on-screen control layer; the whole 3D game, physics, puzzles, saves and audio are identical.
+
+| touch | action |
+| --- | --- |
+| **left thumb** on the lower-left area | floating joystick — walk. Push it to the rim to sprint |
+| **drag** anywhere on the right | look around |
+| **tap** the world | interact with whatever is under the crosshair |
+| **E** button | the same interaction, if you prefer a button |
+| **LIGHT** | flashlight on / off (it starts on) |
+| **POCKETS** | inventory — tap an item to examine it, tap outside to close |
+| **CROUCH** | toggle crouch |
+| **⛶** | fullscreen + try to lock landscape |
+| **II** | pause menu (save, settings, quit) |
+
+- The joystick is **floating**: it appears wherever your thumb lands in the lower-left zone, so you never have to look at it.
+- Documents, the cassette player, the cabinet dials, the ending screens and every menu are real DOM panels rescaled for small screens and short landscape viewports (tested down to 568×320).
+- Portrait works (the FOV widens automatically so the corridor still reads), but landscape is the intended shape.
+- Touch devices default to the **MOBILE** graphics preset: no shadow maps, lighter post-processing, fewer live lights, capped pixel ratio. If the first seven seconds average under 26 fps it drops one quality tier by itself and tells you.
+- No `AudioContext` is created until you tap **NEW GAME**, which is exactly what iOS requires.
+- **Add to Home Screen** (Safari or Chrome) gives you a chromeless, full-screen run; the ⛶ button does the same thing in-game.
+
+---
+
+## What is in the game
+
+**The building.** Street, entrance with a two-leaf front door, lobby with reception desk and mailboxes, a staircase with four flights and half-landings, four apartment floors with corridors, Apartment 12, Apartment 19, a basement with fuse box, storage cages and a tape player, a sealed room with a chair and a rope, and a hidden room behind a false wall on the fourth floor.
+
+**Interaction.** 100 registered interactables: doors that open and close on physics-hinged arcs, locks, drawers, cabinet dials, photographs, letters, notes, cassettes, a tape player, a telephone that rings, light switches, a fuse box, a crowbar, three personal objects, and doors you can knock on. All of them do something; contextual prompts appear for whatever you are looking at, and the crosshair changes when the thing is usable.
+
+**THE GUEST.** A tall figure in a dark robe with two faint eyes. It never chases you. It stands in places where the geometry is wrong and is gone the instant you look away; sometimes it arrives instead — walking slowly toward you until it is close enough, then waiting. It responds to your progress through the building (six scripted appearances, a ringing telephone, knocks, the thing behind the wall) and to being seen: proximity raises the heartbeat, the grade, and the grain.
+
+**Six chapters**, each with its own title card and objective:
+
+1. **THE ARRIVAL** — enter, find the key to apartment 12 in reception.
+2. **APARTMENT 19** — search your grandmother's flat; photographs, a letter, a cabinet with three dials.
+3. **THE NEIGHBOR** — the basement, the fuse box, a cassette that must actually be played to the end.
+4. **THE FOURTH FLOOR** — knock on the right doors in the right order.
+5. **BEHIND THE WALL** — apartment 19 opens; take back three memories.
+6. **THE TRUTH** — the room behind the false wall, and the choice you make in it.
+
+**Five working puzzles** (solutions below, in the spoiler block), three distinct endings (`remember`, `stay`, `forget`), an inventory with a written description and inspection lines for every item, subtitles, and a saved journal of what you have read.
+
+<details>
+<summary><b>Puzzle solutions (spoilers)</b></summary>
+
+1. **The key to apartment 19** — the cabinet in apartment 12 opens with the code on the backs of the three photographs: **4 · 7 · 2**. The iron key is inside, wrapped in an index card.
+2. **The combination from the photographs** — same photographs, but the *order* matters: summer, birthday, corridor. Reading their backs in that order gives the three dial numbers.
+3. **The cassette** — take the tape from apartment 12, put it in the basement player, and let side A play out. The transcript decodes into four numbers.
+4. **The sequence of apartment doors** — knock on **4**, then **11**, then **14**, then **18**. A wrong door resets the sequence.
+5. **The hidden room** — the wall at the end of the fourth-floor corridor sounds hollow; you need the crowbar from the basement store room to open it.
+
+</details>
+
+---
+
+## Systems
+
+```
+src/
+  main.js              Game class: boot, menu, loop, pointer lock, quality, save points
+  content.js           all writing: chapters, items, documents, tape, endings
+  core/
+    engine.js          renderer, tone mapping, quality presets (low → ultra), fog
+    physics.js         Rapier wrapper: static boxes, trimesh-free colliders, character controller, raycasts
+    player.js          first-person controller: acceleration, friction, crouch, head bob, flashlight, shake
+    input.js           keyboard/mouse state, pointer lock, key repeat handling
+    postfx.js          film pass: vignette, grain, chromatic edge, colour grade, dread
+  world/
+    materials.js       procedural canvas textures (wallpaper, plaster, wood, tiles, doors…)
+    buildKit.js        walls with openings, floors, hinged doors, stair colliders, lamps
+    props.js           furniture, frames, telephones, cassettes, lamps, signage
+    building.js        the whole level: geometry, zones, lamps, interactables
+    menuScene.js       the 3D title corridor with door 19
+  systems/
+    audio.js           procedural synthesis, convolution reverb, panners, heartbeat, ambience
+    interaction.js     centre-screen raycast, prompts, hold-to-use, gating
+    inventory.js       item registry, selection, inspection
+    guest.js           THE GUEST: appearance rules, visibility tests, approach behaviour
+    story.js           chapters, flags, puzzles, scripted beats, objectives
+    save.js            IndexedDB store with a localStorage mirror
+  ui/
+    ui.js              HUD, inventory, documents, cassette, lock, choice, endings
+```
+
+**Audio** is synthesised: footsteps vary by surface and speed, doors creak with a filtered noise sweep, the tape hiss is real noise through a bandpass, the telephone rings through a spatial panner, and the room tone is three detuned oscillators plus filtered noise under a convolution reverb built from a generated impulse response. Nothing plays until you start the game — the `AudioContext` is not even constructed before **NEW GAME**, and there are separate master/ambience/SFX buses with sliders.
+
+**Rendering**: PBR-ish standard materials with procedural roughness maps, shadow-casting flashlight (high/ultra), exponential fog, a film shader with vignette, grain, edge chroma and a colour grade that shifts with dread. Quality presets scale pixel ratio, shadow map size, post-processing, anisotropy, dust motes and flashlight shadows.
+
+**Touch**: `src/ui/touch.js` writes into the same `Input` object as the keyboard and mouse (`setStick`, `addLook`, `virtualPress`), so the player controller, interaction system and story code are device-agnostic. Pointer capture keeps the thumb glued to the joystick when it slides off the zone.
+
+**Performance**: 80–145 draw calls and 6–7.5k triangles per view with everything visible in frustum at 1920×1080, 190 geometries and 53 textures total — the level is built from a small pool of shared materials and merged where it matters. Frame time is capped and the loop clamps `dt`.
+
+**Saving** uses IndexedDB (object store `rnt`, key `save`) with an automatic localStorage mirror so quitting can never race a write. Checkpoints fire on chapter changes, on key pickups and on pause; `CONTINUE` restores chapter, flags, inventory, doors, puzzle state, guest state and your exact position and view. `DELETE SAVE` is in the pause menu's settings.
+
+---
+
+## Verified behaviour
+
+A Playwright harness in `test/` drives the real build (software WebGL in headless Chromium):
+
+| test | what it proves |
+| --- | --- |
+| `node test/smoke.mjs` | boots, starts a new game, counts 21 doors / 42 lights / 100 interactables, zero console errors |
+| `node test/playthrough.mjs` | plays all six chapters and every puzzle end to end through the real interaction entries, reaching an ending |
+| `node test/integration.mjs` | centre-screen raycast prompt + `E`, guest vanish-on-look-away, save round-trip, door persistence, pause, settings, ending screen |
+| `node test/nav7.mjs`, `test/nav4.mjs` | walking the stairs: all four flights climb, landings connect, no phantom colliders |
+| `node test/continue.mjs` | save & quit → CONTINUE restores chapter 3, inventory, position and objective |
+| `node test/audio-gate.mjs` | no `AudioContext` exists before the game starts |
+| `node test/fallback.mjs` | WebGL disabled → fatal screen with the diagnostic message |
+| `node test/perf2.mjs` | per-view draw calls and triangle counts |
+| `node test/ui.mjs` | screenshots of menu, inventory, document reader, cassette, pause, settings |
+| `node test/mobile.mjs` | iPhone 13 context: touch mode detected, mobile preset applied, on-screen controls appear only while playing |
+| `node test/mobile2.mjs` | real touch events via CDP: joystick moves the player 4 m, drag-look rotates the camera, tap-to-interact opens a drawer, LIGHT/CROUCH/POCKETS/PAUSE all work |
+| `node test/mobile5.mjs` | layout audit at 568×320 and 320×568 — no overlapping controls, no horizontal scroll |
+
+---
+
+## Notes
+
+- Everything is original: geometry, textures, audio and text. No third-party assets beyond Three.js, Rapier and Vite.
+- The game is a single self-contained bundle (~2.7 MB, ~940 kB gzipped) — three.js and the Rapier WASM included.
+- Designed for desktop. It will load on a tablet, but you need a keyboard to be honest with it.

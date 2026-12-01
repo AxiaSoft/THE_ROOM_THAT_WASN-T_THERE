@@ -1,0 +1,1029 @@
+import * as THREE from 'three';
+import { BuildKit } from './buildKit.js';
+import * as P from './props.js';
+import { getMaterial, photoTexture } from './materials.js';
+
+export const Y = {
+  basement: -3.6,
+  ground: 0,
+  f1: 3.6,
+  f2: 7.2,
+  f3: 10.8,
+  f4: 14.4
+};
+export const ROOM_H = 3.0;
+const CORR = { x0: -1.5, x1: 1.5, z0: -7.6, z1: 8 };
+const SHAFT = { z0: -12.4, z1: -7.6 };
+
+/**
+ * Builds the whole apartment block. Every surface is procedural geometry, every
+ * wall gets a Rapier collider, and doors/items/documents are registered as
+ * interactables through the game facade.
+ */
+export class Building {
+  constructor(game) {
+    this.game = game;
+    this.physics = game.physics;
+    this.zones = {};
+    this.doors = new Map();      // key -> Door
+    this.doorList = [];
+    this.lights = [];
+    this.floors = {};            // name -> {group, y}
+    this.sealedWall = null;
+    this.falseWall = null;
+    this.hiddenRoomDoor = null;
+  }
+
+  zone(name) {
+    const z = new BuildKit(this.physics, this.game.aniso, name);
+    this.zones[name] = z;
+    this.game.scene.add(z.root);
+    return z;
+  }
+
+  finish(z) {
+    z.flush();
+    for (const l of z.lights) this.lights.push(l);
+  }
+
+  /* ================================================================== */
+  /*  DOOR HELPER                                                       */
+  /* ================================================================== */
+  door(zone, cfg) {
+    const d = P.doorway(zone, cfg);
+    d.id = cfg.id || (cfg.number ? `door_${cfg.number}` : null);
+    d.leads = cfg.leads || null;
+    d.floorY = cfg.y;
+    d.knockable = cfg.knockable !== false;
+    if (d.id) this.doors.set(d.id, d);
+    this.doorList.push(d);
+    this.game.interact(d.panel, {
+      label: () => {
+        if (d.locked && d.keyId && this.game.inventory.has(d.keyId)) return `Unlock ${d.name}`;
+        if (d.locked && d.isApartment && d.knockable) return `Knock on ${d.name}`;
+        if (d.locked) return `${d.name} — locked`;
+        return d.isOpen ? `Close ${d.name}` : `Open ${d.name}`;
+      },
+      locked: () => d.locked,
+      radius: 2.3,
+      onUse: () => this.game.onDoorUse(d)
+    });
+    return d;
+  }
+
+  /* ================================================================== */
+  /*  BUILD EVERYTHING                                                  */
+  /* ================================================================== */
+  build() {
+    this.buildStreet();
+    this.buildGroundFloor();
+    this.buildStairwell();
+    this.buildFloor(Y.f1, 1, [
+      { side: 'L', z: 5.5, num: 1 }, { side: 'R', z: 3.0, num: 2 },
+      { side: 'L', z: -1.5, num: 3 }, { side: 'R', z: -4.5, num: 4 }
+    ]);
+    this.buildFloor(Y.f2, 2, [
+      { side: 'L', z: 5.5, num: 5 }, { side: 'R', z: 3.0, num: 6 },
+      { side: 'L', z: -1.5, num: 11 }, { side: 'R', z: -4.5, num: 12, open: true }
+    ]);
+    this.buildFloor(Y.f3, 3, [
+      { side: 'L', z: 5.5, num: 13 }, { side: 'R', z: 3.0, num: 14 },
+      { side: 'L', z: -1.5, num: 17 }, { side: 'R', z: -4.5, num: 18 }
+    ]);
+    this.buildApartment12();
+    this.buildFloor4();
+    this.buildApartment19();
+    this.buildBasement();
+
+    // seal the stairwell's fourth-floor flight with brick
+    this.buildSealedStairGate();
+
+    for (const z of Object.values(this.zones)) this.finish(z);
+  }
+
+  /* ================================================================== */
+  /*  STREET                                                            */
+  /* ================================================================== */
+  buildStreet() {
+    const z = this.zone('street');
+    const y = -0.15;
+
+    // pavement + road
+    z.box({ x: 0, y: y - 0.15, z: 17 }, { x: 30, y: 0.3, z: 16 }, 'concrete', { uvScale: 3 });
+    z.box({ x: 0, y: -0.35, z: 27 }, { x: 30, y: 0.2, z: 8 }, 'black', { collider: false });
+
+    // facade around the entrance
+    const fac = 'plaster';
+    z.wall({ x: -7.2, z: 12.4 }, { x: 7.2, z: 12.4 }, 0, 14, fac, [
+      { at: 7.2, w: 2.0, bottom: 0, top: 2.4 }
+    ], 0.4, {});
+    // wings
+    z.wall({ x: -7.2, z: 12.4 }, { x: -7.2, z: 16 }, 0, 14, fac, [], 0.4);
+    z.wall({ x: 7.2, z: 12.4 }, { x: 7.2, z: 16 }, 0, 14, fac, [], 0.4);
+    // canopy over the door
+    z.box({ x: 0, y: 3.1, z: 13.4 }, { x: 4.2, y: 0.18, z: 2.0 }, 'concreteW', {});
+    for (const sx of [-1.9, 1.9]) {
+      z.box({ x: sx, y: 1.55, z: 14.2 }, { x: 0.16, y: 3.1, z: 0.16 }, 'metal', {});
+    }
+    // building number above the door
+    P.plate(z, { x: 0, y: 3.6, z: 12.18 }, { x: 1.5, y: 0.5 },
+      P.signTexture('N\u00b0 18', { w: 256, h: 96, size: 52, color: '#cbbfa6' }), { yaw: Math.PI });
+
+    // street lamp
+    const lx = -5.2, lz = 15.5;
+    z.box({ x: lx, y: 2.0, z: lz }, { x: 0.12, y: 4.0, z: 0.12 }, 'metal', {});
+    z.box({ x: lx + 0.5, y: 3.95, z: lz }, { x: 1.1, y: 0.08, z: 0.12 }, 'metal', { collider: false });
+    const streetLight = z.lamp({ x: lx + 1.0, y: 3.85, z: lz, color: 0xffcf8a, intensity: 90, distance: 22, flicker: 0.06, bulb: false, shade: false });
+    streetLight.castShadow = false;
+
+    // A few exterior props: bins, a bench, a dead tree
+    z.solidBox({ x: 4.6, y: 0.45, z: 14.2 }, { x: 0.6, y: 0.9, z: 0.6 }, 'rust', {});
+    z.solidBox({ x: 5.4, y: 0.45, z: 14.4 }, { x: 0.5, y: 0.9, z: 0.5 }, 'rust', {});
+    z.box({ x: -3.2, y: 0.42, z: 14.6 }, { x: 2.0, y: 0.08, z: 0.5 }, 'wood', {});
+    for (const bx of [-4.0, -2.4]) z.box({ x: bx, y: 0.2, z: 14.6 }, { x: 0.12, y: 0.42, z: 0.42 }, 'wood', { collider: false });
+
+    // street wall behind the player (invisible boundary)
+    this.physics.addBox({ x: 0, y: 1.5, z: 19.4 }, { x: 16, y: 3, z: 0.4 });
+
+    this.floors.street = { y: 0, group: z.root };
+  }
+
+  /* ================================================================== */
+  /*  GROUND FLOOR: lobby, reception, corridor                          */
+  /* ================================================================== */
+  buildGroundFloor() {
+    const z = this.zone('ground');
+    const y = Y.ground;
+
+    /* ---- lobby ---- */
+    z.floorSlab(0, 7.5, 13.0, 9.0, y, 'tileSmall');
+    z.ceilingSlab(0, 7.5, 13.0, 9.0, y + ROOM_H, 'ceiling');
+
+    // south wall with the entrance
+    z.wall({ x: -6.5, z: 12 }, { x: 6.5, z: 12 }, y, ROOM_H, 'plasterW', [{ at: 6.5, w: 2.0, bottom: 0, top: 2.4 }], 0.3);
+    // west + east walls
+    z.wall({ x: -6.5, z: 3 }, { x: -6.5, z: 12 }, y, ROOM_H, 'plasterW', [{ at: 4.5, w: 2.0, bottom: 1.0, top: 2.3 }], 0.24);
+    z.wall({ x: 6.5, z: 3 }, { x: 6.5, z: 12 }, y, ROOM_H, 'plasterW', [{ at: 3.0, w: 2.0, bottom: 1.0, top: 2.3 }], 0.24);
+    // north wall: passage to the corridor (x=0) and the basement stairs (x=-4.5)
+    z.wall({ x: -6.5, z: 3 }, { x: 6.5, z: 3 }, y, ROOM_H, 'plasterW', [
+      { at: 6.5, w: 3.0, bottom: 0, top: 2.6 },
+      { at: 2.0, w: 1.0, bottom: 0, top: 2.1 }
+    ], 0.24);
+
+    // front doors (double, hinged) -------------------------------------------------
+    this.frontDoor = this.door(z, {
+      x: -1.0, z: 12, y, yaw: 0, width: 1.0, height: 2.4, number: null,
+      material: 'doorPale', locked: false, hinge: 'left', id: 'front_a', tags: ['front']
+    });
+    this.frontDoor.name = 'Front door';
+    this.frontDoor2 = this.door(z, {
+      x: 1.0, z: 12, y, yaw: 0, width: 1.0, height: 2.4,
+      material: 'doorPale', locked: false, hinge: 'right', id: 'front_b', tags: ['front']
+    });
+    this.frontDoor2.name = 'Front door';
+    // glass in the doors
+    for (const d of [this.frontDoor, this.frontDoor2]) {
+      const glass = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 1.1), getMaterial('glass', this.game.aniso));
+      glass.position.set(0.5, 1.6, 0.04);
+      d.panel.add(glass);
+    }
+
+    // basement stair door (west wall)
+    this.basementDoor = this.door(z, {
+      x: -4.5, z: 3, y, yaw: 0, width: 1.0, height: 2.1,
+      material: 'metal', locked: false, hinge: 'left', id: 'basement_door'
+    });
+    this.basementDoor.name = 'Basement door';
+
+    /* ---- reception ---- */
+    const recDesk = P.desk(z, -4.4, y, 8.6, 2.6, 0.85, 0);
+    const recChair = P.chair(z, -4.4, y, 9.6, Math.PI);
+    const recPhone = P.phone(z, -3.6, y + 0.78, 8.6, 0.3);
+    this.phoneMesh = recPhone;
+
+    // desk drawer -> apartment 12 key
+    let deskOpened = false;
+    this.game.interact(recDesk, {
+      label: () => deskOpened ? 'Reception desk' : 'Reception desk \u2014 drawer',
+      radius: 2.4,
+      onUse: () => {
+        if (deskOpened) { this.game.ui.toast('Paperclips, a dried-out pen, and a smell of cigarettes.'); return; }
+        deskOpened = true;
+        this.game.audio.play('drawer', { x: -4.4, y: y + 0.8, z: 8.6 });
+        const keys = P.keysModel(z, -4.4, y + 0.9, 8.4);
+        keys.scale.set(1.5, 1.5, 1.5);
+        this.game.interact(keys, {
+          label: () => 'Key on a plastic tag',
+          radius: 2.2,
+          onUse: () => this.game.takeItem('key12', keys)
+        });
+        this.game.ui.subtitle('One key, on a tag, in a drawer that was already open.', 'Saman', 4);
+      }
+    });
+
+    // telephone
+    this.game.interact(recPhone, {
+      label: () => this.game.flags.phoneAnswered ? 'Telephone' : 'Telephone \u2014 ringing',
+      radius: 2.2,
+      onUse: () => {
+        if (this.game.flags.phoneAnswered) { this.game.ui.toast('The line is dead. It has always been dead.'); return; }
+        this.game.flags.phoneAnswered = true;
+        this.game.audio.stopPhone();
+        this.game.audio.play('whisper', { x: -3.6, y: y + 1.4, z: 8.6, volume: 1.0 });
+        this.game.ui.subtitle('\u201c...he is still in the room...\u201d', 'A voice on the line', 6);
+        this.game.timer ? null : null;
+      }
+    });
+
+    // mailboxes: the building has eighteen of them
+    const boxes = P.mailboxes(z, 6.3, y, 8.4, -Math.PI / 2, 6);
+    this.game.interact(boxes, {
+      label: () => 'Mailboxes',
+      radius: 2.2,
+      onUse: () => {
+        this.game.ui.subtitle('Eighteen boxes. You count the numbers twice to be sure.', 'Saman', 4);
+        this.game.audio.play('paper');
+      }
+    });
+    P.plate(z, { x: -4.4, y: y + 2.2, z: 5.1 }, { x: 1.9, y: 0.45 },
+      P.signTexture('RECEPTION', { w: 512, h: 128, size: 62, weight: 400 }), { yaw: 0 });
+
+    // back wall of the reception nook
+    z.wall({ x: -6.5, z: 5.6 }, { x: -2.6, z: 5.6 }, y, ROOM_H, 'wallpaper', [{ at: 1.9, w: 1.0, bottom: 0, top: 2.1 }], 0.16);
+    z.wall({ x: -2.6, z: 5.6 }, { x: -2.6, z: 3 }, y, ROOM_H, 'wallpaper', [], 0.16);
+
+    // mailboxes on the east wall
+    P.mailboxes(z, 6.3, y, 8.4, -Math.PI / 2, 6);
+    P.plate(z, { x: 6.32, y: y + 2.15, z: 8.4 }, { x: 1.2, y: 0.3 },
+      P.signTexture('TENANTS', { w: 384, h: 96, size: 40 }), { yaw: -Math.PI / 2 });
+
+    // noticeboard
+    P.plate(z, { x: -6.34, y: y + 1.6, z: 10.2 }, { x: 1.1, y: 0.8 },
+      P.signTexture('NOTICES', { w: 256, h: 256, size: 26, borderColor: 'rgba(200,180,150,.3)' }), { yaw: Math.PI / 2 });
+
+    // a bench and a dying plant in the lobby
+    P.plantPot(z, 5.4, y, 4.2);
+    z.solidBox({ x: 3.6, y: y + 0.22, z: 11.2 }, { x: 1.8, y: 0.1, z: 0.5 }, 'woodDark', {});
+    for (const bx of [2.8, 4.4]) z.box({ x: bx, y: y + 0.1, z: 11.2 }, { x: 0.1, y: 0.22, z: 0.4 }, 'woodDark', { collider: false });
+
+    // pendant lights
+    z.lamp({ x: 0, y: y + 2.65, z: 9.0, color: 0xffd2a1, intensity: 52, distance: 15, flicker: 0.05 });
+    z.lamp({ x: -4.0, y: y + 2.6, z: 6.8, color: 0xffca94, intensity: 26, distance: 10, flicker: 0.15 });
+    z.lamp({ x: 4.4, y: y + 2.6, z: 4.6, color: 0xffc890, intensity: 24, distance: 10, flicker: 0.08 });
+
+    /* ---- ground corridor ---- */
+    z.floorSlab(0, -2.3, 3.0, 10.6, y, 'tileSmall');
+    z.ceilingSlab(0, -2.3, 3.0, 10.6, y + ROOM_H, 'ceiling');
+    z.wall({ x: -1.5, z: -7.6 }, { x: -1.5, z: 3 }, y, ROOM_H, 'wallpaper', [
+      { at: 8.0, w: 1.0, bottom: 0, top: 2.06 }             // superintendent's office (z = 0.4)
+    ], 0.16);
+    z.wall({ x: 1.5, z: -7.6 }, { x: 1.5, z: 3 }, y, ROOM_H, 'wallpaper', [
+      { at: 5.2, w: 1.0, bottom: 0, top: 2.06 }             // storage room (z = -2.4)
+    ], 0.16);
+
+    // corridor doors: super's office (left), storage (right)
+    this.door(z, { x: -1.5, z: 0.4, y, yaw: Math.PI / 2, width: 0.96, height: 2.06, material: 'doorPale', locked: false, id: 'super', number: null });
+    this.doors.get('super').name = "Superintendent's office";
+    this.door(z, { x: 1.5, z: -2.4, y, yaw: Math.PI / 2, width: 0.96, height: 2.06, material: 'doorPale', locked: true, id: 'storage', number: null, lockText: 'The padlock is on the inside. You can hear the hasp moving when you push, and then stopping.' });
+    this.doors.get('storage').name = 'Storage room';
+
+    z.lamp({ x: 0, y: y + 2.7, z: 1.2, color: 0xffd6a8, intensity: 22, distance: 9, flicker: 0.5 });
+    z.lamp({ x: 0, y: y + 2.7, z: -4.6, color: 0xd8e2ff, intensity: 18, distance: 9, flicker: 0.85 });
+
+    // superintendent's office interior (small, accessible)
+    this.buildSuperOffice(z, y);
+
+    // stair hall sign
+    P.plate(z, { x: 1.36, y: y + 1.9, z: -6.0 }, { x: 0.7, y: 0.22 },
+      P.signTexture('STAIRS', { w: 256, h: 80, size: 34 }), { yaw: -Math.PI / 2 });
+
+    this.floors.ground = { y, group: z.root };
+  }
+
+  buildSuperOffice(z, y) {
+    // 4 x 3.4 room behind the left corridor wall
+    z.floorSlab(-3.6, 0.4, 4.2, 3.8, y, 'woodFloor');
+    z.ceilingSlab(-3.6, 0.4, 4.2, 3.8, y + ROOM_H, 'ceiling');
+    z.wall({ x: -5.7, z: -0.6 }, { x: -1.5, z: -0.6 }, y, ROOM_H, 'plaster', [], 0.16); // north
+    z.wall({ x: -5.7, z: 2.4 }, { x: -1.5, z: 2.4 }, y, ROOM_H, 'plaster', [], 0.16); // south
+    z.wall({ x: -5.7, z: -0.6 }, { x: -5.7, z: 2.4 }, y, ROOM_H, 'plaster', [{ at: 1.6, w: 1.1, bottom: 0.9, top: 2.2 }], 0.16);
+    P.table(z, -4.4, y, 1.0, 1.6, 0.8, 0.76, 0.1);
+    P.chair(z, -4.4, y, 1.7, Math.PI);
+    P.shelf(z, -5.2, y, 1.9, 1.1, 1.8, 0.32, Math.PI / 2);
+    P.cardboardBoxes(z, -2.4, y, 1.7, 2, 7);
+    z.lamp({ x: -3.6, y: y + 2.5, z: 1.2, color: 0xffd0a0, intensity: 18, distance: 8, flicker: 0.2 });
+
+  }
+
+  /* ================================================================== */
+  /*  STAIRWELL                                                         */
+  /* ================================================================== */
+  buildStairwell() {
+    const z = this.zone('stairs');
+    const levels = [Y.basement, Y.ground, Y.f1, Y.f2, Y.f3];
+    // shaft shell
+    const x0 = -1.5, x1 = 1.5;
+    // side walls
+    z.wall({ x: x0, z: SHAFT.z0 }, { x: x0, z: SHAFT.z1 }, Y.basement, Y.f4 + ROOM_H - Y.basement, 'plaster', [], 0.2);
+    z.wall({ x: x1, z: SHAFT.z0 }, { x: x1, z: SHAFT.z1 }, Y.basement, Y.f4 + ROOM_H - Y.basement, 'plaster', [], 0.2);
+    z.wall({ x: x0, z: SHAFT.z0 }, { x: x1, z: SHAFT.z0 }, Y.basement, Y.f4 + ROOM_H - Y.basement, 'plaster', [], 0.2);
+
+    // floor at the bottom of the shaft so nothing can be fallen through
+    z.floorSlab(0, (SHAFT.z0 + SHAFT.z1) / 2, 3.0, Math.abs(SHAFT.z1 - SHAFT.z0), Y.basement, 'concreteW');
+
+    for (const base of levels) this.stairFlight(z, base);
+
+    // central partition between the two legs of each switchback
+    for (const base of [Y.basement, Y.ground, Y.f1, Y.f2, Y.f3]) {
+      z.wall({ x: 0, z: -7.6 }, { x: 0, z: -11.2 }, base, 2.1, 'plaster', [], 0.1);
+    }
+
+    // handrails
+    for (const base of [Y.ground, Y.f1, Y.f2, Y.f3]) {
+      for (let i = 0; i < 9; i++) {
+        const t = i / 8;
+        const railY = base + 1.0 + t * 1.8;
+        const railZ = -7.6 - t * 3.6;
+        z.box({ x: 0.02, y: railY, z: railZ }, { x: 0.05, y: 0.9, z: 0.05 }, 'metal', { collider: false });
+      }
+      // landing bulb
+      z.lamp({ x: 0, y: base + 2.6, z: -11.6, color: 0xffcf9a, intensity: 22, distance: 9, flicker: 0.4 });
+      z.lamp({ x: 0.7, y: base + 0.35, z: -10.4, color: 0xffb877, intensity: 8, distance: 5, flicker: 0.7 });
+    }
+
+    // floor number plates in the shaft
+    const nums = [[Y.ground, 'E'], [Y.f1, '1'], [Y.f2, '2'], [Y.f3, '3']];
+    for (const [base, label] of nums) {
+      P.plate(z, { x: -1.36, y: base + 1.9, z: -8.3 }, { x: 0.4, y: 0.3 },
+        P.signTexture(label, { w: 128, h: 96, size: 64, grime: false }), { yaw: Math.PI / 2 });
+    }
+  }
+
+  /** One switchback flight: left leg up to a landing, right leg continues up. */
+  stairFlight(z, base) {
+    const steps = 9;
+    const rise = 1.8 / steps;
+    const run = 3.6 / steps;
+    // left leg (descending toward -z)
+    for (let i = 0; i < steps; i++) {
+      const top = base + (i + 1) * rise;
+      const zc = -7.6 - (i + 0.5) * run;
+      z.box({ x: -0.75, y: (base + top) / 2, z: zc }, { x: 1.42, y: top - base, z: run }, 'concreteW', { collider: false });
+    }
+    // landing
+    z.box({ x: 0, y: base + 1.8 - 0.11, z: -11.6 }, { x: 3.0, y: 0.22, z: 1.6 }, 'concreteW', {});
+
+    // invisible ramps over both legs: guarantees a smooth climb
+    // (zLow < zHigh; heights given at those two z positions)
+    z.slopeCollider(-0.75, -10.8, -7.6, base + 1.8, base + 0.2, 1.4);
+    z.slopeCollider(0.75, -11.2, -7.6, base + 2.0, base + 3.6, 1.4);
+    // right leg (ascending back toward +z)
+    for (let i = 0; i < steps; i++) {
+      const top = base + 1.8 + (i + 1) * rise;
+      const zc = -11.2 + (i + 0.5) * run;
+      z.box({ x: 0.75, y: (base + top) / 2, z: zc }, { x: 1.42, y: top - base, z: run }, 'concreteW', { collider: false });
+    }
+  }
+
+  buildSealedStairGate() {
+    // bricked-up opening at the left half of the floor-3 stairwell entry
+    const y = Y.f3;
+    const g = new THREE.Group();
+    const brickTex = (() => {
+      const c = document.createElement('canvas'); c.width = c.height = 256;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#4a3a30'; ctx.fillRect(0, 0, 256, 256);
+      for (let r = 0; r < 8; r++) {
+        for (let cIdx = 0; cIdx < 4; cIdx++) {
+          const off = (r % 2) * 32;
+          ctx.fillStyle = `rgb(${86 + Math.random() * 30},${58 + Math.random() * 22},${44 + Math.random() * 16})`;
+          ctx.fillRect(cIdx * 64 + off - 64 + 2, r * 32 + 2, 60, 28);
+        }
+      }
+      for (let i = 0; i < 200; i++) {
+        ctx.fillStyle = `rgba(0,0,0,${Math.random() * 0.25})`;
+        ctx.fillRect(Math.random() * 256, Math.random() * 256, Math.random() * 30, Math.random() * 8);
+      }
+      const t = new THREE.CanvasTexture(c);
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.wrapS = t.wrapT = THREE.RepeatWrapping;
+      t.repeat.set(1.2, 3.2);
+      return t;
+    })();
+    const mat = new THREE.MeshStandardMaterial({ map: brickTex, roughness: 0.95 });
+    const wallMesh = new THREE.Mesh(new THREE.BoxGeometry(1.5, 2.95, 0.24), mat);
+    wallMesh.position.set(-0.75, y + 1.48, -7.45);
+    wallMesh.castShadow = true; wallMesh.receiveShadow = true;
+    g.add(wallMesh);
+    this.game.scene.add(g);
+
+    const col = this.physics.addBox({ x: -0.75, y: y + 1.48, z: -7.45 }, { x: 0.75, y: 1.48, z: 0.12 });
+    this.sealedWall = { group: g, mesh: wallMesh, collider: col, opened: false, y };
+
+    this.game.interact(wallMesh, {
+      label: () => this.sealedWall.opened ? '' : 'Bricked-up opening',
+      radius: 2.4,
+      onUse: () => this.game.story.onSealedWallExamined()
+    });
+  }
+
+  /* ================================================================== */
+  /*  UPPER FLOORS                                                      */
+  /* ================================================================== */
+  buildFloor(y, index, doors) {
+    const z = this.zone('floor' + index);
+    const corridorMat = index === 3 ? 'wallpaperR' : 'wallpaper';
+
+    z.floorSlab(0, 0.2, 3.0, 15.8, y, 'woodFloor');
+    z.ceilingSlab(0, 0.2, 3.0, 15.8, y + ROOM_H, 'ceiling');
+
+    // corridor walls with door openings
+    const leftOpenings = doors.filter((d) => d.side === 'L').map((d) => ({ at: d.z - CORR.z0, w: 1.0, bottom: 0, top: 2.06 }));
+    const rightOpenings = doors.filter((d) => d.side === 'R').map((d) => ({ at: d.z - CORR.z0, w: 1.0, bottom: 0, top: 2.06 }));
+    // openings measured from z0 (-7.6); wall built from z0 -> z1 means `at` = z - z0
+    z.wall({ x: CORR.x0, z: CORR.z0 }, { x: CORR.x0, z: CORR.z1 }, y, ROOM_H, corridorMat, leftOpenings.map((o) => ({ ...o, at: o.at })), 0.18);
+    z.wall({ x: CORR.x1, z: CORR.z0 }, { x: CORR.x1, z: CORR.z1 }, y, ROOM_H, corridorMat, rightOpenings.map((o) => ({ ...o, at: o.at })), 0.18);
+
+    // south wall of the corridor (window at the end)
+    z.wall({ x: CORR.x0, z: CORR.z1 }, { x: CORR.x1, z: CORR.z1 }, y, ROOM_H, corridorMat, [
+      { at: 1.5, w: 1.2, bottom: 1.0, top: 2.2 }
+    ], 0.18);
+    P.windowPane(z, 0, y + 1.6, CORR.z1 - 0.02, 1.15, 1.1, Math.PI);
+
+    // doors
+    for (const d of doors) {
+      const doorCfg = {
+        x: d.side === 'L' ? CORR.x0 : CORR.x1,
+        z: d.z, y, yaw: Math.PI / 2,
+        width: 0.98, height: 2.06,
+        number: d.num,
+        material: d.num === 19 ? 'door19' : (index === 3 ? 'door' : 'doorPale'),
+        hinge: d.side === 'L' ? 'left' : 'right',
+        locked: !d.open,
+        id: `door_${d.num}`,
+        leads: d.leads || null
+      };
+      const door = this.door(z, doorCfg);
+      door.floor = index;
+      door.knockable = true;
+      door.isApartment = true;
+      if (d.open) door.locked = false;
+    }
+
+    // corridor dressing
+    z.lamp({ x: 0, y: y + 2.62, z: 3.2, color: 0xffd0a0, intensity: 16, distance: 9, flicker: 0.45, phase: index * 7 });
+    z.lamp({ x: 0, y: y + 2.62, z: -3.6, color: 0xffcf9c, intensity: 14, distance: 9, flicker: 0.7 });
+    z.lamp({ x: 0, y: y + 2.62, z: -7.0, color: 0xcfe0ff, intensity: 11, distance: 8, flicker: 1.0 });
+
+    // fire hose cabinet + noticeboard + radiator
+    z.solidBox({ x: CORR.x0 + 0.32, y: y + 1.3, z: -6.0 }, { x: 0.4, y: 0.7, z: 0.5 }, 'rust', {});
+    P.plate(z, { x: CORR.x1 - 0.1, y: y + 1.6, z: 6.4 }, { x: 0.8, y: 0.6 },
+      P.signTexture('NOTICES', { w: 256, h: 200, size: 24 }), { yaw: -Math.PI / 2 });
+    z.solidBox({ x: CORR.x0 + 0.3, y: y + 0.35, z: 2.0 }, { x: 0.18, y: 0.7, z: 1.0 }, 'metal', {});
+
+    // lintel shadows / skirt boards are implied by the wall segments
+    this.floors['floor' + index] = { y, group: z.root };
+  }
+
+  /* ================================================================== */
+  /*  APARTMENT 12                                                      */
+  /* ================================================================== */
+  buildApartment12() {
+    const z = this.zone('apt12');
+    const y = Y.f2;
+    const x0 = 1.5, x1 = 8.8, zA = -7.4, zB = 1.5;
+
+    // shells
+    z.floorSlab((x0 + x1) / 2, (zA + zB) / 2, x1 - x0, zB - zA, y, 'woodFloor');
+    z.ceilingSlab((x0 + x1) / 2, (zA + zB) / 2, x1 - x0, zB - zA, y + ROOM_H, 'ceiling');
+    z.wall({ x: x1, z: zA }, { x: x1, z: zB }, y, ROOM_H, 'wallpaper', [{ at: 5.4, w: 1.3, bottom: 1.0, top: 2.2 }], 0.18); // east + window
+    z.wall({ x: x0, z: zA }, { x: x1, z: zA }, y, ROOM_H, 'wallpaper', [], 0.18);  // north
+    z.wall({ x: x0, z: zB }, { x: x1, z: zB }, y, ROOM_H, 'wallpaper', [{ at: 4.2, w: 1.4, bottom: 1.0, top: 2.2 }], 0.18); // south + window
+    P.windowPane(z, x1 - 0.02, y + 1.6, zA + 5.4, 1.2, 1.1, -Math.PI / 2);
+    P.windowPane(z, x0 + 4.2, y + 1.6, zB - 0.02, 1.3, 1.1, Math.PI);
+
+    // hall: x0..3.9, z -6.0..-3.0 ; bedroom x 3.9..8.8 z -7.4..-3.0 ; living x0..x1 z -3.0..1.5
+    z.wall({ x: x0, z: -3.0 }, { x: 3.9, z: -3.0 }, y, ROOM_H, 'wallpaper', [{ at: 1.2, w: 1.2, bottom: 0, top: 2.3 }], 0.16);
+    z.wall({ x: 3.9, z: -7.4 }, { x: 3.9, z: -3.0 }, y, ROOM_H, 'wallpaper', [{ at: 2.2, w: 0.9, bottom: 0, top: 2.06 }], 0.16);
+    z.wall({ x: x0, z: -6.0 }, { x: 3.9, z: -6.0 }, y, ROOM_H, 'wallpaper', [{ at: 0.5, w: 0.85, bottom: 0, top: 2.06 }], 0.16);
+
+    // interior doors
+    this.door(z, { x: 2.7, z: -3.0, y, yaw: 0, width: 1.15, height: 2.3, material: 'woodDark', locked: false, id: 'apt12_arch' }).name = 'Doorway';
+    this.doors.get('apt12_arch').openAngle = Math.PI * 0.9;
+    this.door(z, { x: 3.9, z: -5.2, y, yaw: Math.PI / 2, width: 0.88, height: 2.06, material: 'doorPale', locked: false, id: 'apt12_bed' }).name = 'Bedroom door';
+    this.door(z, { x: 2.0, z: -6.0, y, yaw: 0, width: 0.82, height: 2.06, material: 'doorPale', locked: false, id: 'apt12_bath' }).name = 'Bathroom door';
+
+    /* ---- living room ---- */
+    P.sofa(z, 3.2, y, 0.9, 1.9, 0);
+    P.rug(z, 4.4, y, -0.2, 2.6, 1.8, 'fabricG');
+    P.table(z, 4.4, y, -0.2, 1.0, 0.6, 0.42, 0);
+    P.tv(z, 2.2, y, -0.2, Math.PI / 2);
+    P.shelf(z, 8.4, y, -1.4, 1.4, 1.9, 0.34, -Math.PI / 2);
+    z.lamp({ x: 5.0, y: y + 2.6, z: -0.6, color: 0xffcf9a, intensity: 60, distance: 13, flicker: 0.25 });
+    z.lamp({ x: 2.6, y: y + 2.6, z: -1.8, color: 0xffc890, intensity: 26, distance: 9, flicker: 0.4 });
+    z.lamp({ x: 8.0, y: y + 2.6, z: 0.9, color: 0xffc890, intensity: 24, distance: 8, flicker: 0.35 });
+    z.solidBox({ x: 7.9, y: y + 0.35, z: 1.0 }, { x: 1.0, y: 0.7, z: 0.4 }, 'woodDark', {}); // sideboard
+
+    // framed photographs on the living-room wall
+    const frameA = P.pictureFrame(z, 6.4, y + 1.65, -3.06, 0, 0, 0.46);
+    let takenA = false;
+    this.game.interact(frameA, {
+      label: () => 'Photograph \u2014 summer',
+      radius: 2.2,
+      onUse: () => { takenA = true; this.game.takeItem('photoA', frameA, { fromWall: true }); }
+    });
+
+    // letter on the coffee table
+    const letterMesh = this.paperProp(z, 4.4, y + 0.44, -0.2, 0.3);
+    this.game.interact(letterMesh, {
+      label: () => 'Letter',
+      radius: 2.0,
+      onUse: () => { this.game.takeItem('letter', letterMesh); }
+    });
+
+    // cassette on the sideboard
+    const cass = P.cassetteModel(z, 7.9, y + 0.72, 1.0);
+    this.game.interact(cass, { label: () => 'Cassette tape', radius: 1.9, onUse: () => this.game.takeItem('cassette', cass) });
+
+    // photo C on the bookshelf
+    const photoC = P.pictureFrame(z, 8.4, y + 1.35, -1.6, -Math.PI / 2, 2, 0.34);
+    this.game.interact(photoC, { label: () => 'Photograph \u2014 corridor', radius: 2.0, onUse: () => this.game.takeItem('photoC', photoC) });
+
+    /* ---- bedroom ---- */
+    P.bed(z, 6.2, y, -5.9, 0);
+    const bedDrawers = P.drawers(z, 8.3, y, -5.2, 0.7, 0.9, 0.45, -Math.PI / 2);
+    let bedsideOpened = false;
+    this.game.interact(bedDrawers, {
+      label: () => bedsideOpened ? 'Bedside drawers' : 'Bedside drawers',
+      radius: 2.1,
+      onUse: () => {
+        this.game.audio.play('drawer', { x: 8.3, y: y + 0.6, z: -5.2 });
+        if (bedsideOpened) { this.game.ui.toast('Sewing things. Thimbles. A drawer that smells of lavender.'); return; }
+        bedsideOpened = true;
+        const photo = P.pictureFrame(z, 8.25, y + 0.95, -5.2, -Math.PI / 2, 1, 0.3);
+        this.game.interact(photo, {
+          label: () => 'Photograph \u2014 birthday',
+          radius: 2.0,
+          onUse: () => this.game.takeItem('photoB', photo)
+        });
+        this.game.ui.subtitle('A photograph, face down between the spools of thread.', 'Saman', 4);
+      }
+    });
+    P.shelf(z, 4.5, y, -7.1, 1.2, 1.8, 0.32, 0);
+    P.mirrorPanel(z, 5.0, y + 1.6, -7.36, 0.6, 0.9, 0);
+    z.lamp({ x: 6.2, y: y + 2.55, z: -5.4, color: 0xffc78e, intensity: 46, distance: 11, flicker: 0.35 });
+    z.lamp({ x: 3.2, y: y + 2.55, z: -4.6, color: 0xffd0a8, intensity: 20, distance: 7, flicker: 0.5 });
+    P.rug(z, 6.2, y, -4.4, 1.8, 1.2, 'fabric');
+
+    // locked cabinet with the three-dial lock
+    const cab = P.cabinet(z, 8.45, y, -3.9, 0.85, 1.05, 0.5, -Math.PI / 2);
+    const dialMesh = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.14, 0.02), getMaterial('brass', this.game.aniso));
+    dialMesh.position.set(8.2, y + 0.78, -3.9);
+    dialMesh.rotation.y = -Math.PI / 2;
+    z.root.add(dialMesh);
+    this.cabinetDial = dialMesh;
+    this.game.interact(cab, {
+      label: () => this.game.flags.cabinetOpen ? 'Cabinet \u2014 empty' : 'Cabinet \u2014 three-dial lock',
+      radius: 2.1,
+      onUse: () => {
+        if (this.game.flags.cabinetOpen) { this.game.ui.toast('Empty. Just the smell of old paper.'); return; }
+        this.game.openLock('CABINET LOCK', 'Three brass dials. Someone counted on the photographs.', 3, (value) => {
+          if (value === '472') {
+            this.game.flags.cabinetOpen = true;
+            this.game.audio.play('lock_open', { x: 8.4, y: y + 0.8, z: -3.9 });
+            this.game.ui.toast('The cabinet opens.');
+            this.spawnCabinetContents(z, y);
+            this.game.story.onCabinetOpened();
+            return true;
+          }
+          return false;
+        });
+      }
+    });
+
+    // bathroom
+    P.toilet(z, 1.95, y, -7.0, Math.PI);
+    P.sink(z, 3.3, y, -6.9, Math.PI);
+    P.mirrorPanel(z, 3.3, y + 1.6, -7.36, 0.5, 0.7, 0);
+    z.lamp({ x: 2.7, y: y + 2.6, z: -6.6, color: 0xd8e6ff, intensity: 12, distance: 7, flicker: 0.9 });
+
+    // bathroom cabinet with the fuse
+    const bCab = P.cabinet(z, 3.55, y, -6.55, 0.5, 0.7, 0.3, Math.PI);
+    this.game.interact(bCab, {
+      label: () => this.game.flags.fuseFound ? 'Cabinet \u2014 empty' : 'Bathroom cabinet',
+      radius: 1.9,
+      onUse: () => {
+        if (this.game.flags.fuseFound) { this.game.ui.toast('Empty.'); return; }
+        this.game.flags.fuseFound = true;
+        this.game.takeItem('fuse', null);
+        this.game.audio.play('drawer', { x: 3.55, y: y + 0.9, z: -6.5 });
+      }
+    });
+
+    this.floors.apt12 = { y, group: z.root };
+    this.apt12 = { x0, x1, zA, zB, y };
+  }
+
+  paperProp(z, x, y, zz, size = 0.3, rot = 0) {
+    const g = new THREE.Mesh(new THREE.PlaneGeometry(size * 0.72, size), new THREE.MeshStandardMaterial({
+      color: 0xd8ccae, roughness: 0.95, side: THREE.DoubleSide
+    }));
+    g.rotation.x = -Math.PI / 2;
+    g.rotation.z = rot;
+    g.position.set(x, y, zz);
+    g.receiveShadow = true;
+    z.root.add(g);
+    return g;
+  }
+
+  spawnCabinetContents(z, y) {
+    const k = P.keysModel(z, 8.2, y + 0.6, -3.9);
+    k.scale.set(1.6, 1.6, 1.6);
+    this.game.interact(k, {
+      label: () => 'Heavy iron key',
+      radius: 2.0,
+      onUse: () => {
+        this.game.takeItem('key19', k);
+        this.game.story.onKey19Taken();
+      }
+    });
+    const note = this.paperProp(z, 8.2, y + 0.62, -3.75, 0.24, 0.4);
+    this.game.interact(note, {
+      label: () => 'Index card',
+      radius: 1.8,
+      onUse: () => this.game.takeItem('noteCabinet', note)
+    });
+  }
+
+  /* ================================================================== */
+  /*  FOURTH FLOOR (exists only after the knock sequence)                */
+  /* ================================================================== */
+  buildFloor4() {
+    const z = this.zone('floor4');
+    const y = Y.f4;
+    // landing north of the apartment
+    z.floorSlab(0, -6.4, 3.0, 2.4, y, 'woodFloor');
+    z.ceilingSlab(0, -6.4, 3.0, 2.4, y + ROOM_H, 'ceiling');
+    z.wall({ x: -1.5, z: -7.6 }, { x: -1.5, z: -5.2 }, y, ROOM_H, 'wallpaperG', [], 0.18);
+    z.wall({ x: 1.5, z: -7.6 }, { x: 1.5, z: -5.2 }, y, ROOM_H, 'wallpaperG', [], 0.18);
+    // wall with door 19
+    z.wall({ x: -1.5, z: -5.2 }, { x: 1.5, z: -5.2 }, y, ROOM_H, 'wallpaperG', [{ at: 1.5, w: 1.0, bottom: 0, top: 2.1 }], 0.18);
+    z.lamp({ x: 0, y: y + 2.55, z: -6.6, color: 0xbfae86, intensity: 12, distance: 8, flicker: 0.2 });
+
+    const door19 = this.door(z, {
+      x: 0, z: -5.2, y, yaw: 0, width: 0.98, height: 2.1,
+      number: 19, material: 'door19', locked: true, keyId: 'key19',
+      hinge: 'left', id: 'door_19', leads: 'apt19'
+    });
+    door19.knockable = false;
+    door19.isApartment = true;
+    door19.floor = 4;
+    // a small light from under the door
+    this.floors.floor4 = { y, group: z.root };
+  }
+
+  /* ================================================================== */
+  /*  APARTMENT 19 — the reconstructed childhood home                    */
+  /* ================================================================== */
+  buildApartment19() {
+    const z = this.zone('apt19');
+    const y = Y.f4;
+    const x0 = -7.5, x1 = 7.5, z0 = -5.0, z1 = 8.0;
+
+    z.floorSlab(0, (z0 + z1) / 2, 15, 13, y, 'woodFloor');
+    z.ceilingSlab(0, (z0 + z1) / 2, 15, 13, y + ROOM_H, 'ceiling');
+    z.wall({ x: x0, z: z0 }, { x: x0, z: z1 }, y, ROOM_H, 'wallpaper', [], 0.18);
+    z.wall({ x: x1, z: z0 }, { x: x1, z: z1 }, y, ROOM_H, 'wallpaper', [], 0.18);
+    // south wall: solid except where the false wall hides the sealed room
+    z.wall({ x: x0, z: z1 }, { x: x1, z: z1 }, y, ROOM_H, 'wallpaper', [{ at: 2.5, w: 2.4, bottom: 0, top: ROOM_H }], 0.18);
+
+    // central hallway x -1.4..1.4 from z0 to 5.0
+    z.wall({ x: -1.4, z: z0 }, { x: -1.4, z: 5.0 }, y, ROOM_H, 'wallpaper', [
+      { at: 1.8, w: 1.2, bottom: 0, top: 2.2 }   // living room archway (z = -3.2)
+    ], 0.16);
+    z.wall({ x: 1.4, z: z0 }, { x: 1.4, z: 5.0 }, y, ROOM_H, 'wallpaper', [
+      { at: 2.2, w: 1.0, bottom: 0, top: 2.2 }   // kitchen door (z = -2.8)
+    ], 0.16);
+    // south end of the hallway opens into the two southern rooms
+    z.wall({ x: -1.4, z: 5.0 }, { x: 1.4, z: 5.0 }, y, ROOM_H, 'wallpaper', [{ at: 1.4, w: 1.3, bottom: 0, top: 2.4 }], 0.16);
+    z.wall({ x: x0, z: 5.0 }, { x: -1.4, z: 5.0 }, y, ROOM_H, 'wallpaper', [{ at: 2.0, w: 1.0, bottom: 0, top: 2.2 }], 0.16);
+    z.wall({ x: 1.4, z: 5.0 }, { x: x1, z: 5.0 }, y, ROOM_H, 'wallpaper', [{ at: 2.4, w: 1.0, bottom: 0, top: 2.2 }], 0.16);
+
+    // ---- living room (west, north half) ----
+    P.sofa(z, -5.2, y, -1.6, 1.9, Math.PI / 2, 'fabricG');
+    P.rug(z, -4.2, y, -1.0, 2.8, 2.0, 'fabric');
+    P.tv(z, -1.7, y, -3.2, -Math.PI / 2);
+    P.shelf(z, -7.2, y, -2.6, 1.5, 1.9, 0.34, Math.PI / 2);
+    P.table(z, -4.0, y, -1.2, 1.1, 0.7, 0.44, 0);
+    z.lamp({ x: -4.2, y: y + 2.55, z: -1.8, color: 0xffc98c, intensity: 60, distance: 13, flicker: 0.3 });
+    z.lamp({ x: -2.2, y: y + 2.55, z: 2.6, color: 0xffc48a, intensity: 26, distance: 9, flicker: 0.45 });
+
+    // ---- kitchen (east, north half) ----
+    P.fridge(z, 6.6, y, -4.2, Math.PI);
+    P.stove(z, 5.2, y, -4.4, 0);
+    P.sink(z, 3.4, y, -4.4, 0);
+    z.box({ x: 4.4, y: y + 0.45, z: -4.55 }, { x: 2.6, y: 0.06, z: 0.6 }, 'woodDark', {});
+    z.lamp({ x: 4.4, y: y + 2.6, z: -3.6, color: 0xdce8ff, intensity: 44, distance: 11, flicker: 0.5 });
+
+    // ---- child's bedroom (west, south half) ----
+    const childBed = P.bed(z, -5.4, y, 6.8, Math.PI);
+    childBed.scale.set(0.78, 0.78, 0.78);
+    P.shelf(z, -7.1, y, 5.6, 0.9, 1.4, 0.3, Math.PI / 2);
+    z.solidBox({ x: -2.6, y: y + 0.4, z: 7.2 }, { x: 0.9, y: 0.8, z: 0.4 }, 'woodDark', {});
+    P.rug(z, -4.6, y, 6.2, 1.6, 1.1, 'fabricG');
+    z.lamp({ x: -4.6, y: y + 2.55, z: 6.4, color: 0xffb877, intensity: 40, distance: 10, flicker: 0.6 });
+
+    // crayon drawings taped to the wall
+    for (let i = 0; i < 3; i++) {
+      const drawingTex = (() => {
+        const c = document.createElement('canvas'); c.width = c.height = 128;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#cfc4a6'; ctx.fillRect(0, 0, 128, 128);
+        ctx.strokeStyle = ['#7a3b2a', '#2f4a63', '#4a5c33'][i];
+        ctx.lineWidth = 2.5;
+        for (let k = 0; k < 6; k++) {
+          ctx.beginPath();
+          ctx.moveTo(20 + Math.random() * 90, 20 + Math.random() * 90);
+          ctx.lineTo(20 + Math.random() * 90, 20 + Math.random() * 90);
+          ctx.stroke();
+        }
+        if (i === 2) { ctx.fillStyle = '#1a1712'; ctx.fillRect(20, 60, 40, 50); }
+        return new THREE.CanvasTexture(c);
+      })();
+      const p = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.3), new THREE.MeshStandardMaterial({ map: drawingTex, roughness: 0.9 }));
+      p.position.set(-7.4, y + 1.3 + (i % 2) * 0.24, 5.6 + i * 0.34);
+      p.rotation.y = Math.PI / 2;
+      z.root.add(p);
+    }
+
+    // ---- parents' bedroom (east, south half) ----
+    P.bed(z, 5.6, y, 6.6, Math.PI);
+    P.drawers(z, 2.0, y, 7.4, 0.7, 0.9, 0.45, Math.PI);
+    P.mirrorPanel(z, 7.38, y + 1.55, 6.4, 0.7, 1.0, -Math.PI / 2);
+    z.lamp({ x: 5.6, y: y + 2.55, z: 6.0, color: 0xffc890, intensity: 40, distance: 10, flicker: 0.45 });
+
+    // ---- hallway dressing ----
+    P.pictureFrame(z, 1.24, y + 1.65, 1.6, -Math.PI / 2, 1, 0.5);
+    P.shelf(z, -1.24, y, 3.2, 0.9, 1.0, 0.3, Math.PI / 2);
+    z.lamp({ x: 0, y: y + 2.6, z: 1.0, color: 0xffd2a1, intensity: 40, distance: 12, flicker: 0.15 });
+
+    // the false wall: south wall of the child's bedroom (z = 8) with a crack
+    this.falseWall = this.buildFalseWall(z, y, x0);
+    this.buildHiddenRoom(z, y);
+
+    /* ---- memory props ---- */
+    const locket = P.keysModel(z, -2.9, y + 0.82, 7.15);
+    locket.scale.set(0.8, 0.8, 0.8);
+    this.game.interact(locket, {
+      label: () => 'Small silver locket', radius: 2.0,
+      onUse: () => this.game.takeItem('locket', locket, { memory: true })
+    });
+    const drawing = this.paperProp(z, -5.0, y + 0.62, 6.9, 0.34, 0.7);
+    this.game.interact(drawing, {
+      label: () => 'Crayon drawing', radius: 2.0,
+      onUse: () => this.game.takeItem('drawing', drawing, { memory: true })
+    });
+    const card = this.paperProp(z, 2.05, y + 0.91, 7.35, 0.24, -0.3);
+    this.game.interact(card, {
+      label: () => 'Birthday card', radius: 2.0,
+      onUse: () => this.game.takeItem('card', card, { memory: true })
+    });
+
+    this.apt19 = { x0, x1, z0, z1, y };
+    this.floors.apt19 = { y, group: z.root };
+  }
+
+  buildFalseWall(z, y, x0) {
+    // a slightly misaligned patch of wall inside the child's bedroom
+    const y0 = y, h = ROOM_H;
+    const mat = getMaterial('wallpaper', this.game.aniso);
+    const panel = new THREE.Mesh(new THREE.BoxGeometry(2.4, h, 0.1), mat.clone());
+    panel.position.set(-5.0, y0 + h / 2, 7.86);
+    panel.castShadow = true; panel.receiveShadow = true;
+    z.root.add(panel);
+    // crack lines
+    const crackMat = new THREE.MeshBasicMaterial({ color: 0x0a0908 });
+    for (let i = 0; i < 5; i++) {
+      const len = 0.5 + Math.random() * 1.4;
+      const c = new THREE.Mesh(new THREE.PlaneGeometry(0.012, len), crackMat);
+      c.position.set(-5.0 + (Math.random() - 0.5) * 2.2, y0 + 0.4 + Math.random() * 2, 7.805);
+      c.rotation.z = (Math.random() - 0.5) * 0.8;
+      z.root.add(c);
+    }
+    const col = this.physics.addBox({ x: -5.0, y: y0 + h / 2, z: 7.86 }, { x: 1.2, y: h / 2, z: 0.08 });
+    this.game.interact(panel, {
+      label: () => this.game.flags.wallOpened ? 'The opening' : 'A wall that does not sound like a wall',
+      radius: 2.6,
+      onUse: () => this.game.story.onFalseWallUse()
+    });
+    return { mesh: panel, collider: col, open: false, y, zone: z };
+
+    // (the game.story module animates it open)
+  }
+
+  /* ================================================================== */
+  /*  THE SEALED ROOM (behind the false wall)                           */
+  /* ================================================================== */
+  buildHiddenRoom(z, y) {
+    const z0 = 8.0, z1 = 11.6, x0 = -7.5, x1 = -1.4;
+    z.floorSlab((x0 + x1) / 2, (z0 + z1) / 2, x1 - x0, z1 - z0, y, 'woodFloor');
+    z.ceilingSlab((x0 + x1) / 2, (z0 + z1) / 2, x1 - x0, z1 - z0, y + ROOM_H, 'ceiling');
+    z.wall({ x: x0, z: z0 }, { x: x0, z: z1 }, y, ROOM_H, 'wallpaperR', [], 0.18);
+    z.wall({ x: x1, z: z0 }, { x: x1, z: z1 }, y, ROOM_H, 'wallpaperR', [], 0.18);
+    z.wall({ x: x0, z: z1 }, { x: x1, z: z1 }, y, ROOM_H, 'wallpaperR', [], 0.18);
+
+    // a cot, a chair, chalk marks, and a lamp that has been on for forty years
+    const cot = P.bed(z, -6.4, y, 10.2, Math.PI / 2);
+    cot.scale.set(0.7, 0.62, 0.8);
+    P.chair(z, -4.3, y, 9.9, 0);
+    P.rug(z, -5.2, y, 9.4, 1.7, 1.2, 'fabricG');
+
+    const chalk = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.6, 1.6),
+      new THREE.MeshBasicMaterial({
+        color: 0xbfb9a6, transparent: true, opacity: 0.28,
+        map: (() => {
+          const c = document.createElement('canvas'); c.width = c.height = 256;
+          const x = c.getContext('2d');
+          x.strokeStyle = 'rgba(230,225,210,0.85)'; x.lineWidth = 5;
+          for (let i = 0; i < 5; i++) {
+            x.beginPath(); x.arc(128, 128, 24 + i * 22, i * 0.9, i * 0.9 + Math.PI * 1.4); x.stroke();
+          }
+          return new THREE.CanvasTexture(c);
+        })()
+      })
+    );
+    chalk.rotation.x = -Math.PI / 2;
+    chalk.position.set(-5.0, y + 0.015, 9.8);
+    z.root.add(chalk);
+
+    // tally marks scratched into the wall
+    for (let i = 0; i < 22; i++) {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(0.012, 0.12 + Math.random() * 0.06),
+        new THREE.MeshBasicMaterial({ color: 0x2b241d }));
+      m.position.set(-7.39, y + 0.8 + Math.floor(i / 6) * 0.3, 9.0 + (i % 6) * 0.11);
+      m.rotation.y = Math.PI / 2;
+      z.root.add(m);
+    }
+
+    const lamp = z.lamp({ x: -2.9, y: y + 1.05, z: 10.9, color: 0xffb066, intensity: 0, distance: 8, flicker: 0.2, base: 20, shadows: false });
+    lamp.userData.forcedOff = true;
+    this.hiddenRoomLamp = lamp;
+
+    // the guest's interaction point in this room
+    this.hiddenRoomGuestPos = { x: -4.4, y, z: 10.6 };
+  }
+
+  setHiddenRoomLight(on) {
+    if (!this.hiddenRoomLamp) return;
+    this.hiddenRoomLamp.userData.forcedOff = !on;
+    this.hiddenRoomLamp.intensity = on ? this.hiddenRoomLamp.userData.baseIntensity : 0;
+  }
+
+  /* ================================================================== */
+  /*  BASEMENT                                                          */
+  /* ================================================================== */
+  buildBasement() {
+    const z = this.zone('basement');
+    const y = Y.basement;
+
+    // entry stair from the lobby: descends from z=2.9 (ground) to z=-0.7 (basement)
+    const sx = -5.5;
+    for (let i = 0; i < 12; i++) {
+      const top = Y.ground - (i + 1) * 0.3;
+      const zc = 2.9 - (i + 0.5) * 0.3;
+      z.box({ x: sx, y: (top + Y.ground - 0.3) / 2 + 0.15, z: zc }, { x: 1.9, y: Y.ground - 0.3 - top + 0.3, z: 0.3 }, 'concreteW', {});
+    }
+    // stair walls, from basement floor up to the lobby ceiling
+    z.wall({ x: -6.55, z: 3.0 }, { x: -6.55, z: -0.8 }, Y.basement, 3.9, 'concrete', [], 0.2);
+    z.wall({ x: -4.45, z: 3.0 }, { x: -4.45, z: -0.8 }, Y.basement, 3.9, 'concrete', [], 0.2);
+
+    // basement shell
+    z.floorSlab(-2.0, -1.5, 13.0, 12.0, y, 'concrete');
+    z.ceilingSlab(-2.0, -1.5, 13.0, 12.0, y + ROOM_H, 'concrete');
+    z.wall({ x: -8.5, z: 4.5 }, { x: -8.5, z: -7.5 }, y, ROOM_H, 'concrete', [], 0.25);
+    // north wall: open where the stairwell comes down (x -1.5..1.5)
+    z.wall({ x: -8.5, z: -7.5 }, { x: 4.5, z: -7.5 }, y, ROOM_H, 'concrete', [{ at: 7.0, w: 3.0, bottom: 0, top: 2.6 }], 0.25);
+    z.wall({ x: 4.5, z: -7.5 }, { x: 4.5, z: 4.5 }, y, ROOM_H, 'concrete', [], 0.25);
+    z.wall({ x: -8.5, z: 4.5 }, { x: 4.5, z: 4.5 }, y, ROOM_H, 'concrete', [], 0.25);
+
+    // partial partitions: laundry / boiler / storage
+    z.wall({ x: 0.2, z: 4.5 }, { x: 0.2, z: -2.2 }, y, ROOM_H, 'concrete', [{ at: 3.2, w: 1.2, bottom: 0, top: 2.2 }], 0.2);
+    z.wall({ x: 0.2, z: -2.2 }, { x: 4.5, z: -2.2 }, y, ROOM_H, 'concrete', [{ at: 2.2, w: 1.2, bottom: 0, top: 2.2 }], 0.2);
+
+    // laundry room
+    P.washingMachine(z, 2.2, y, 3.4, Math.PI);
+    P.washingMachine(z, 3.2, y, 3.4, Math.PI);
+    z.box({ x: 2.7, y: y + 1.5, z: 4.3 }, { x: 2.6, y: 0.05, z: 0.3 }, 'wood', { collider: false });
+    P.pipes(z, 4.3, y + 2.7, 0.5, 8, 'z');
+    z.lamp({ x: 2.6, y: y + 2.55, z: 1.6, color: 0xd6e4ff, intensity: 18, distance: 10, flicker: 0.75 });
+
+    // boiler room
+    z.solidBox({ x: -6.8, y: y + 1.0, z: 3.2 }, { x: 1.4, y: 2.0, z: 1.2 }, 'rust', {});
+    P.pipes(z, -6.8, y + 2.2, 3.2, 2.4, 'y');
+    P.pipes(z, -6.8, y + 2.6, 1.0, 5.0, 'z');
+    P.pipes(z, -3.0, y + 2.75, -6.9, 7.0, 'x');
+
+    // workbench with the tape player
+    z.solidBox({ x: -6.9, y: y + 0.45, z: -2.0 }, { x: 0.7, y: 0.9, z: 2.2 }, 'woodDark', {});
+    this.tapePlayerMesh = P.cassettePlayerModel(z, -6.9, y + 0.93, -2.1, Math.PI / 2);
+    this.game.interact(this.tapePlayerMesh, {
+      label: () => this.game.flags.tapePlayed ? 'Tape player' : 'Tape player \u2014 empty',
+      radius: 2.0,
+      onUse: () => this.game.useTapePlayer()
+    });
+
+    // tool pegboard with the crowbar
+    this.crowbarMesh = P.crowbarModel(z, -7.1, y + 1.1, -1.0, Math.PI / 2, 0.2);
+    this.game.interact(this.crowbarMesh, {
+      label: () => 'Crowbar', radius: 2.0,
+      onUse: () => this.game.takeItem('crowbar', this.crowbarMesh)
+    });
+
+    // storage corner
+    P.cardboardBoxes(z, -3.0, y, -4.0, 4, 3);
+    P.cardboardBoxes(z, -1.0, y, -6.4, 3, 11);
+    P.shelf(z, -8.2, y, -5.6, 1.6, 1.9, 0.4, Math.PI / 2, 'rust');
+    P.shelf(z, 1.4, y, -6.8, 1.4, 1.6, 0.38, 0, 'rust');
+
+    // fuse box
+    const fuseBox = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.7, 0.16), getMaterial('rust', this.game.aniso));
+    fuseBox.position.set(4.3, y + 1.55, -1.2);
+    fuseBox.rotation.y = -Math.PI / 2;
+    z.root.add(fuseBox);
+    const fuseDoor = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.66, 0.04), getMaterial('metal', this.game.aniso));
+    fuseDoor.position.set(4.19, y + 1.55, -1.2);
+    fuseDoor.rotation.y = -Math.PI / 2;
+    z.root.add(fuseDoor);
+    this.fuseDoorMesh = fuseDoor;
+    this.game.interact(fuseBox, {
+      label: () => this.game.flags.power ? 'Fuse box \u2014 power on' : 'Fuse box \u2014 empty socket',
+      radius: 2.2,
+      onUse: () => this.game.useFuseBox()
+    });
+    P.plate(z, { x: 4.28, y: y + 2.05, z: -1.2 }, { x: 0.5, y: 0.18 },
+      P.signTexture('POWER', { w: 256, h: 96, size: 38 }), { yaw: -Math.PI / 2 });
+
+    // basement lights (off until power restored)
+    this.basementLights = [
+      z.lamp({ x: -2.0, y: y + 2.6, z: -5.0, color: 0xd8e4ff, intensity: 0.0, distance: 11, flicker: 0.6, base: 22 }),
+      z.lamp({ x: 0.0, y: y + 2.6, z: 1.2, color: 0xd8e4ff, intensity: 0.0, distance: 11, flicker: 0.4, base: 22 }),
+      z.lamp({ x: -6.4, y: y + 2.6, z: -1.0, color: 0xffcf9a, intensity: 0.0, distance: 9, flicker: 0.5, base: 16 })
+    ];
+    this.basementLights.forEach((l) => { l.userData.forcedOff = true; l.intensity = 0; });
+
+    // stairs down: block the player from falling off the top
+    z.wall({ x: -6.5, z: 8.9 }, { x: -4.5, z: 8.9 }, Y.ground, 1.0, 'concrete', [], 0.12);
+
+    this.basement = { y };
+    this.floors.basement = { y, group: z.root };
+  }
+
+  /* ================================================================== */
+  setPower(on) {
+    this.basementLights.forEach((l) => {
+      l.userData.forcedOff = !on;
+      l.intensity = on ? l.userData.baseIntensity : 0;
+    });
+    if (this.fuseDoorMesh) {
+      this.fuseDoorMesh.rotation.y = -Math.PI / 2 + (on ? -0.9 : 0);
+      this.fuseDoorMesh.position.x = on ? 4.05 : 4.19;
+    }
+  }
+
+  update(dt, t) {
+    for (const d of this.doorList) d.update(dt);
+    // subtle lamp instability
+    for (const l of this.lights) {
+      if (l.userData.forcedOff) continue;
+      const base = l.userData.baseIntensity;
+      const f = l.userData.flicker || 0;
+      if (f <= 0) continue;
+      const ph = l.userData.phase || 0;
+      const n = Math.sin(t * 7.3 + ph) * Math.sin(t * 2.1 + ph * 1.7) + Math.sin(t * 31.0 + ph) * 0.12;
+      let mult = 1 - f * 0.34 * (0.5 + 0.5 * n);
+      // rare brownouts
+      const glitch = Math.sin(t * 0.37 + ph) > 0.9975 ? 0.15 : 1;
+      mult *= glitch;
+      l.intensity = Math.max(0, base * mult);
+      if (l.userData.bulb && l.userData.bulb.material) {
+        l.userData.bulb.material.opacity = 1;
+        l.userData.bulb.material.color.setScalar?.(Math.max(0.05, mult));
+      }
+    }
+  }
+
+  /** Which floor group should be visible at this height? */
+  setActiveLevel(playerY) {
+    const levels = [
+      ['basement', Y.basement], ['ground', Y.ground], ['floor1', Y.f1],
+      ['floor2', Y.f2], ['floor3', Y.f3], ['floor4', Y.f4], ['apt12', Y.f2], ['apt19', Y.f4], ['stairs', null], ['street', 0]
+    ];
+    for (const [name, ly] of levels) {
+      const f = this.floors[name];
+      if (!f || !f.group) continue;
+      if (ly === null) { f.group.visible = true; continue; }
+      f.group.visible = Math.abs(playerY - ly) < 3.2 || (name === 'street' && playerY < 6);
+    }
+  }
+}

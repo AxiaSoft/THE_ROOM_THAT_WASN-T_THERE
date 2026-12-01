@@ -1,0 +1,14 @@
+import { chromium } from 'playwright';
+const b = await chromium.launch({ args: ['--no-sandbox','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-gpu-sandbox'] });
+const p = await b.newPage({ viewport: { width: 1280, height: 720 } });
+const errs = []; p.on('pageerror', e => errs.push(e.message)); p.on('console', m => { if (m.type()==='error') errs.push(m.text()); });
+const t0 = Date.now();
+await p.goto('http://127.0.0.1:8080/');
+await p.waitForFunction(() => !document.getElementById('menu').classList.contains('hidden'), { timeout: 90000 });
+console.log('time to menu (ms):', Date.now() - t0);
+await p.click('.mbtn[data-act="new"]');
+await p.waitForTimeout(2500);
+await p.screenshot({ path: 'docs/start.png' });
+const s = await p.evaluate(() => ({ state: window.__game.state, ch: window.__game.story.chapter, pos: window.__game.player.position.toArray().map(n=>+n.toFixed(1)), errors: window.__errors || null }));
+console.log(JSON.stringify(s), 'ERRORS', errs.length);
+await b.close();
