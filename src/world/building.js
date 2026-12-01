@@ -953,23 +953,20 @@ export class Building {
     P.shelf(z, -8.2, y, -5.6, 1.6, 1.9, 0.4, Math.PI / 2, 'rust');
     P.shelf(z, 1.4, y, -6.8, 1.4, 1.6, 0.38, 0, 'rust');
 
-    // fuse box
-    const fuseBox = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.7, 0.16), getMaterial('rust', this.game.aniso));
-    fuseBox.position.set(4.3, y + 1.55, -1.2);
-    fuseBox.rotation.y = -Math.PI / 2;
-    z.root.add(fuseBox);
-    const fuseDoor = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.66, 0.04), getMaterial('metal', this.game.aniso));
-    fuseDoor.position.set(4.19, y + 1.55, -1.2);
-    fuseDoor.rotation.y = -Math.PI / 2;
-    z.root.add(fuseDoor);
-    this.fuseDoorMesh = fuseDoor;
-    this.game.interact(fuseBox, {
-      label: () => this.game.flags.power ? 'Fuse box \u2014 power on' : 'Fuse box \u2014 empty socket',
-      radius: 2.2,
+    // fuse box — mounted on the east wall at eye height, door hinged open
+    this.fuseBox = P.fuseBox(z, { x: 4.32, y: y + 1.12, z: -1.2 }, -Math.PI / 2);
+    this.fuseBox.setOpen(true);
+    /* register the whole assembly: Interaction traverses it, so the open door,
+       the socket and the case all answer to the same prompt */
+    this.game.interact(this.fuseBox.group, {
+      label: () => this.game.story.fuseBoxLabel(),
+      radius: 2.6,
       onUse: () => this.game.useFuseBox()
     });
-    P.plate(z, { x: 4.28, y: y + 2.05, z: -1.2 }, { x: 0.5, y: 0.18 },
-      P.signTexture('POWER', { w: 256, h: 96, size: 38 }), { yaw: -Math.PI / 2 });
+    /* a stencilled sign above it, in the same muted paint as the box face */
+    P.plate(z, { x: 4.27, y: y + 2.02, z: -1.2 }, { x: 0.46, y: 0.17 },
+      P.signTexture('BASEMENT POWER', { w: 256, h: 84, size: 26, fg: '#9a9384', bg: '#26241f' }),
+      { yaw: -Math.PI / 2 });
 
     // basement lights (off until power restored)
     this.basementLights = [
@@ -992,14 +989,17 @@ export class Building {
       l.userData.forcedOff = !on;
       l.intensity = on ? l.userData.baseIntensity : 0;
     });
-    if (this.fuseDoorMesh) {
-      this.fuseDoorMesh.rotation.y = -Math.PI / 2 + (on ? -0.9 : 0);
-      this.fuseDoorMesh.position.x = on ? 4.05 : 4.19;
+    if (this.fuseBox) {
+      this.fuseBox.setPowered(on);
+      /* the door hangs open the whole time: a shut grey slab in a dark room is
+         exactly what players walked past */
+      this.fuseBox.setOpen(true);
     }
   }
 
   update(dt, t) {
     for (const d of this.doorList) d.update(dt);
+    if (this.fuseBox) this.fuseBox.tick(dt);
     // subtle lamp instability
     for (const l of this.lights) {
       if (l.userData.forcedOff) continue;

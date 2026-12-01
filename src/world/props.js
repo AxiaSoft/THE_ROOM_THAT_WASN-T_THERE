@@ -32,6 +32,161 @@ export function signTexture(text, opts = {}) {
   return t;
 }
 
+/* ------------------------------------------------------------------ */
+/*  FUSE BOX                                                           */
+/* ------------------------------------------------------------------ */
+
+/**
+ * The basement fuse box.
+ *
+ * It used to be one rust cube with a plain metal slab for a door and a small
+ * "POWER" plate above it. Under the flashlight — the only light down there
+ * before the power comes back — the slab blew out to a blank white rectangle,
+ * so it read as a glowing box with no socket, no hinge and nothing to aim at,
+ * and plenty of players walked past it.
+ *
+ * This is a proper box: a rust case, a hinged door that swings open, a dark
+ * interior with a visible empty socket (and a fuse sitting in it once power is
+ * restored), lettering on the door, and a dull indicator lamp so it reads as
+ * *the* electrical thing in a dark room. Materials are deliberately rough and
+ * dark so the flashlight cannot wash it out.
+ */
+export function fuseBox(kit, pos, yaw = 0) {
+  const g = new THREE.Group();
+  g.position.set(pos.x, pos.y, pos.z);
+  g.rotation.y = yaw;
+  kit.root.add(g);
+
+  /* A rust-tinted case, knocked well back from white: the flashlight is bright
+     and this box is read at arm's length, so the stock texture blows out to a
+     featureless hot blob exactly when you are close enough to see the socket. */
+  const caseMat = new THREE.MeshStandardMaterial({
+    map: getMaterial('rust', kit.aniso).map,
+    color: 0x6a5a4c, roughness: 0.92, metalness: 0.18
+  });
+  const darkMat = getMaterial('darkMetal', kit.aniso);
+  const metalMat = new THREE.MeshStandardMaterial({ color: 0x4a4c4e, roughness: 0.55, metalness: 0.55 });
+
+  // case
+  const caseMesh = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.76, 0.2), caseMat);
+  caseMesh.position.set(0, 0.38, 0);
+  caseMesh.castShadow = true;
+  caseMesh.receiveShadow = true;
+  g.add(caseMesh);
+
+  // recessed dark interior, so the open box reads as a hole, not a panel
+  const backing = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.62, 0.02),
+    new THREE.MeshStandardMaterial({ color: 0x0b0c0d, roughness: 0.95, metalness: 0.1 }));
+  backing.position.set(0, 0.38, 0.085);
+  g.add(backing);
+
+  /* The socket: a dark ceramic collar with a black hole, right where the fuse
+     goes. Plain brass looked like a lamp bulb under the flashlight — polished
+     metal at this range just blows out — so it is dull and rough instead. */
+  const socketRing = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.035, 14),
+    new THREE.MeshStandardMaterial({ color: 0x4a4235, roughness: 0.9, metalness: 0.15 }));
+  socketRing.rotation.x = Math.PI / 2;
+  socketRing.position.set(0, 0.34, 0.1);
+  g.add(socketRing);
+
+  const socketHole = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.05, 14),
+    new THREE.MeshStandardMaterial({ color: 0x050505, roughness: 1, metalness: 0 }));
+  socketHole.rotation.x = Math.PI / 2;
+  socketHole.position.set(0, 0.34, 0.105);
+  g.add(socketHole);
+
+  /* a seated fuse, hidden until the power is restored. Its axis runs into the
+     box (local +z), so it has to sit *behind* the socket face — a cylinder
+     centred further out than its own half-length just floats in the room. */
+  const fuse = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.16, 12),
+    new THREE.MeshStandardMaterial({ color: 0x9c9182, roughness: 0.85, metalness: 0.0 }));
+  fuse.rotation.x = Math.PI / 2;
+  fuse.position.set(0, 0.34, 0.045);
+  fuse.visible = false;
+  g.add(fuse);
+
+  // two rows of dead breaker switches — detail that survives the flashlight
+  for (let row = 0; row < 2; row++) {
+    for (let i = 0; i < 3; i++) {
+      const sw = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.075, 0.03), darkMat);
+      sw.position.set(-0.12 + i * 0.12, 0.56 + row * 0.09, 0.1);
+      g.add(sw);
+    }
+  }
+
+  // the door sits on a hinge at the left edge and swings outward
+  const hinge = new THREE.Group();
+  hinge.position.set(-0.27, 0.38, 0.1);
+  g.add(hinge);
+
+  const doorMesh = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.68, 0.025), metalMat);
+  doorMesh.position.set(0.25, 0, 0);
+  doorMesh.castShadow = true;
+  doorMesh.receiveShadow = true;
+  hinge.add(doorMesh);
+
+  const handle = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.09, 0.035), getMaterial('brass', kit.aniso));
+  handle.position.set(0.44, 0, 0.028);
+  doorMesh.add(handle);
+
+  // lettering on the door (painted, not emissive — it must not glow)
+  const face = signTexture('FUSE', {
+    w: 128, h: 48, size: 30, fg: '#8d1f16', bg: '#2b2a27', borderColor: 'rgba(0,0,0,0)'
+  });
+  const label = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.11), new THREE.MeshStandardMaterial({
+    map: face, roughness: 0.85, metalness: 0.05
+  }));
+  label.position.set(0.25, 0.16, 0.014);
+  hinge.add(label);
+
+  /* The basement is pitch dark until the power comes back, and the fuse box is
+     the one thing in it that has any juice. A small red lamp plus a weak point
+     light makes it a pinprick you can actually spot from the stairwell instead
+     of a grey rectangle you walk past. */
+  const lampMat = new THREE.MeshStandardMaterial({
+    color: 0x3a1410, emissive: new THREE.Color(0xc2301c), emissiveIntensity: 1.6,
+    roughness: 0.5, metalness: 0
+  });
+  const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.028, 12, 10), lampMat);
+  lamp.position.set(0.25, 0.29, 0.018);
+  hinge.add(lamp);
+
+  /* The beacon light sits out in front of the box, not inside it: mounted on
+     the socket it lit the interior to a white ring and you could not read the
+     thing you were standing in front of. From out here it throws the wall and
+     the open door instead — which is what you see from across the room. */
+  const glow = new THREE.PointLight(0xff5a38, 1.1, 3.4, 2);
+  glow.position.set(0.0, 0.3, 0.34);
+  g.add(glow);
+  glow.userData.baseIntensity = 1.1;
+
+  let powered = false;
+  let t = 0;
+
+  return {
+    group: g,
+    /** everything a raycast can hit; the whole thing is one interactable */
+    parts: [caseMesh, socketRing, socketHole, fuse, doorMesh, handle, lamp],
+    hinge,
+    lampMat,
+    fuse,
+    get powered() { return powered; },
+    /** the door hangs open; 0 is shut, ~1.15 rad is wide open */
+    setOpen(open) { hinge.rotation.y = open ? -1.15 : 0; },
+    setPowered(on) {
+      powered = !!on;
+      fuse.visible = powered;
+      lampMat.emissive.setHex(powered ? 0x3fa85a : 0xc2301c);
+      glow.color.setHex(powered ? 0x58d07a : 0xff5a38);
+    },
+    /** slow pulse, so the beacon is not mistaken for a texture artefact */
+    tick(dt) {
+      t += dt;
+      glow.intensity = glow.userData.baseIntensity * (0.78 + 0.22 * Math.sin(t * 2.1));
+    }
+  };
+}
+
 export function plate(kit, pos, size, texture, opts = {}) {
   const geo = new THREE.PlaneGeometry(size.x, size.y);
   const mat = new THREE.MeshStandardMaterial({

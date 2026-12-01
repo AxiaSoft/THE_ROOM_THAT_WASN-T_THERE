@@ -212,6 +212,7 @@ A Playwright harness in `test/` drives the real build (software WebGL in headles
 | `node test/mobile5.mjs` | layout audit at 568×320 and 320×568 — no overlapping controls, no horizontal scroll |
 | `node test/mobile-ui.mjs` | the pockets panel opens and closes by every route on a touch device |
 | `node test/doors.mjs` | all 21 doors sit inside their openings, swing clear of the walls, close fully, and shove the player out of a swing instead of jamming |
+| `node test/fusebox.mjs` | the basement fuse box is findable in the dark, honest about its state, opens, and takes the fuse — by mouse and by thumb |
 
 All tests take `URL=` to point at another server and `CHROME_PATH=` to use a
 system Chromium instead of Playwright's download:
@@ -241,6 +242,32 @@ things used to be wrong with them:
   is a kinematic capsule and Rapier will not push one kinematic body with
   another, so the leaf now shoves them out of its arc in software and finishes
   the swing.
+
+## The fuse box
+
+The fuse box in the basement laundry is the gate on the whole middle act, and
+three things were wrong with it at once:
+
+- **you could not find it.** The basement lights are created dead — that is the
+  point of the chapter — so the one object you had to find was the one object
+  with nothing to see it by. It now carries a small red indicator lamp and a weak
+  point light of its own: a pinprick you can spot from across an unlit room, with
+  the flashlight off, which turns green when the power comes back.
+- **it looked like scenery when you did.** It was a flat rust slab in a room of
+  flat concrete, read at arm's length with a flashlight, where a bright hotspot
+  washed the texture out to a blank white rectangle. It is now a proper cabinet:
+  a rough, darkened case, a hinged door that hangs open so the socket is visible
+  before you touch it, breaker switches, a seated fuse once one is in, and its
+  lettering painted rather than glowing.
+- **its prompt lied.** The label read `flags.power`, a flag nothing ever sets —
+  the story sets `flags.powerOn` — so it read "empty socket" forever, including
+  after the fuse was in and the lights were on. It now follows the real state and
+  says what it needs: *empty socket, needs a fuse* → *place the fuse* → *power
+  restored*.
+
+`test/fusebox.mjs` holds all of it down, including a pixel check that the beacon
+is actually on screen in the dark and a phone check that the on-screen USE button
+inserts the fuse.
 
 ## Notes
 
