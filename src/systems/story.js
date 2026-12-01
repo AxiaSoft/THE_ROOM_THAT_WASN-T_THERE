@@ -108,7 +108,7 @@ export class Story {
     } else if (this.chapter === 3) {
       if (!f.noteTaken) text = 'Read the note that was pushed under the door.';
       else if (!f.powerOn && !inv.has('fuse')) text = 'The basement is dark. Find the fuse. The bathroom cabinet in apartment 12.';
-      else if (!f.powerOn) text = 'The fuse box is in the basement. Restore the power.';
+      else if (!f.powerOn) text = 'Restore the power. The fuse box is on the basement wall past the washing machines.';
       else if (!f.tapePlayed) text = 'The tape player is on the bench by the boiler. Play the tape.';
       else text = 'Climb to the third floor. Knock on the doors the tape named, in order.';
     } else if (this.chapter === 4) {
@@ -386,6 +386,21 @@ export class Story {
     if (already) this.game.ui.toast('You have heard this tape.');
   }
 
+  /**
+   * What the fuse box says when you look at it.
+   *
+   * "Fuse box — empty socket" told you the box was empty but not what to do
+   * about it, and in a pitch-dark basement players were reading the label
+   * *after* deciding the box was scenery. The label now states the requirement
+   * and, once you are carrying the fuse, says so plainly.
+   */
+  fuseBoxLabel() {
+    const f = this.flags;
+    if (f.powerOn) return 'Fuse box — power restored';
+    if (this.game.inventory.has('fuse')) return 'Fuse box — place the fuse';
+    return 'Fuse box — empty socket, needs a fuse';
+  }
+
   useFuseBox() {
     const f = this.flags;
     const inv = this.game.inventory;
@@ -394,7 +409,7 @@ export class Story {
       return;
     }
     if (!inv.has('fuse')) {
-      this.game.ui.toast('An empty socket. The fuse is missing.');
+      this.game.ui.toast('An empty socket. A fuse belongs here — the bathroom cabinet in apartment 12 had one.');
       this.game.audio.play('lock_try');
       this.refreshObjective();
       return;
