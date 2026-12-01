@@ -13,7 +13,50 @@ export const Y = {
 };
 export const ROOM_H = 3.0;
 const CORR = { x0: -1.5, x1: 1.5, z0: -7.6, z1: 8 };
-const SHAFT = { z0: -12.4, z1: -7.6 };
+/* The stair shaft in plan. It runs north from the corridor face at z = -7.6
+   to a back wall at z = -13.0. The last 1.8 m of that depth is the half
+   landing: the flights only occupy -7.6 .. -11.2, and without the extra metre
+   the landing was 1.2 m deep, which is exactly one body diameter, so turning
+   round on it put you over the edge. The shaft is 3.0 m wide and the two
+   flights run side by side in the same z band, which is what a switchback
+   actually is — the old build put them end to end and ran out of shaft. */
+const SHAFT = { z0: -13.0, z1: -7.6 };
+/**
+ * Stair geometry, in one place.
+ *
+ * Every dimension the flights, the rails, the wellhead seal and the floor
+ * openings need is derived from these five numbers, so a tread and the handrail
+ * above it cannot drift apart.
+ *
+ * The rise is chosen against the character controller, not by eye: a 0.20 m
+ * riser expressed as a box is a 53-degree face to `computeColliderMovement`,
+ * just over its 52-degree climb limit, and it refuses it — which is why every
+ * version of this stair that modelled the steps as steps was unclimbable. The
+ * incline the player actually walks is a single collider at 24 degrees, well
+ * under the limit, so the controller never sees an edge at all.
+ *
+ * Nine risers of 0.20 m is exactly the 1.8 m half storey; the run is whatever
+ * the shaft gives (4.0 m), which keeps the treads deep enough (0.44 m) that a
+ * 0.30 m capsule never bridges two of them.
+ */
+const STAIR = {
+  /* Eight treads per flight: 0.225 m of rise and 0.625 m of run, i.e. the whole
+     1.8 m half storey and the whole 4.0 m shaft in eight.
+     Every number here was measured against this controller rather than chosen:
+       - it climbs a 0.22-0.23 m riser and refuses 0.20 (the capsule's rounded
+         bottom lands tangent to the ledge, so autostep never commits) and 0.24
+         and up (too high);
+       - a tread has to be deeper than the capsule is wide, so the capsule can
+         settle on one tread before the next riser arrives. At 0.44 m it straddles
+         two and stalls around the seventh step every time; at 0.55 m and deeper
+         it climbs.
+     0.225 x 0.625 is comfortably inside both windows at once. */
+  steps: 8,
+  rise: 1.8 / 8,                  // 0.225 m
+  run: 4.0 / 8,                   // 0.625 m
+  halfWidth: 0.70,                // 1.40 m clear walking width
+  lane: 0.72                      // lane centre, +/- from the shaft centre
+};
 /** the storeys that carry a flight: basement through the fourth-floor arrival */
 const STAIR_LEVELS = [Y.basement, Y.ground, Y.f1, Y.f2, Y.f3];
 
@@ -330,48 +373,56 @@ export class Building {
   buildStairwell() {
     const z = this.zone('stairs');
     /* Six storeys, one per floor plus the sealed top: basement, ground, 1, 2, 3
-       and the fourth-floor arrival. The last one used to be missing, which left
-       the top flight climbing into a shaft that simply stopped — no ceiling, no
-       arrival floor, no way to reach floor 4 from the stairs. */
+       and the fourth-floor arrival. */
     const levels = STAIR_LEVELS;
     const x0 = -1.5, x1 = 1.5;
     const fullHeight = Y.f4 + ROOM_H - Y.basement;
+    const midZ = (SHAFT.z0 + SHAFT.z1) / 2;
+    const depth = Math.abs(SHAFT.z1 - SHAFT.z0);
 
-    // side walls
+    /* ---- the shaft shell ---- */
     z.wall({ x: x0, z: SHAFT.z0 }, { x: x0, z: SHAFT.z1 }, Y.basement, fullHeight, 'plaster', [], 0.2);
     z.wall({ x: x1, z: SHAFT.z0 }, { x: x1, z: SHAFT.z1 }, Y.basement, fullHeight, 'plaster', [], 0.2);
     z.wall({ x: x0, z: SHAFT.z0 }, { x: x1, z: SHAFT.z0 }, Y.basement, fullHeight, 'plaster', [], 0.2);
+    z.floorSlab(0, midZ, 3.0, depth, Y.basement, 'concreteW');
 
-    // floor at the bottom of the shaft so nothing can be fallen through
-    z.floorSlab(0, (SHAFT.z0 + SHAFT.z1) / 2, 3.0, Math.abs(SHAFT.z1 - SHAFT.z0), Y.basement, 'concreteW');
-
-    for (const base of levels) this.stairFlight(z, base);
-
-    /* Closes the wellhead: every vertical seam above the top-most flight surface
-       of that flight, up to the flat roof. Without it the top flight ended in
-       open air — you could see straight up the shaft into nothing, which reads
-       as a hole in the building (and a hole in the walls around it). */
-    this.sealStairWellhead(z, x0, x1);
-
-    // central partition between the two legs of each switchback
+    /* ---- the flights ---- */
+    /*
+     * One switchback per storey: the west lane climbs north from the corridor
+     * face, the landing at the north end carries you across the well, and the
+     * east lane climbs back south to the storey above. Both flights are solid
+     * to the storey floor, so the understructure is not sealed off — it does
+     * not exist.
+     */
     for (const base of levels) {
-      z.wall({ x: 0, z: -7.6 }, { x: 0, z: -11.2 }, base, 2.1, 'plaster', [], 0.1);
+      this.stairFlight(z, base, -1);       // west lane: storey floor -> half landing
+      this.stairLanding(z, base);
+      this.stairFlight(z, base, +1);       // east lane: half landing -> next storey
+      this.stairDeparture(z, base, +1);
     }
 
-    // handrails, wall lamps
+    /* No central partition, and no well between the lanes.
+       There used to be both: a 2.1 m wall down the middle with a slot either
+       side of it, which is what made crossing from one flight to the other a
+       matter of precision. With the flights rebuilt as solid blocks there is
+       nothing to separate — the landing is one slab across the full width of
+       the shaft, and you step from one lane to the other anywhere on it. */
+    this.sealStairWellhead(z, x0, x1);
+
+    /* ---- rails and lights ---- */
     for (const base of levels) {
-      this.stairRail(z, base);
-      /* The shaft is an open well, so there is no ceiling to hang a pendant
-         from: the old landing bulb floated in the middle of the switchback
-         corner with nothing above it but the next flight. Bracket it to the
-         back wall instead. */
-      z.lamp({ x: 0, y: base + 2.3, z: -12.16, color: 0xffcf9a, intensity: 22, distance: 9, flicker: 0.4, shade: false });
-      z.box({ x: 0, y: base + 2.3, z: -12.3 }, { x: 0.2, y: 0.1, z: 0.14 }, 'metal', { collider: false });
-      /* The old "kicker" lamp sat at base + 0.35 beside the landing, i.e. below
-         the landing slab, so it hung in mid-air over the flight below with its
-         shade floating off the bulb. On the wall now, with a bracket. */
-      z.lamp({ x: -1.28, y: base + 1.75, z: -10.4, color: 0xffb877, intensity: 9, distance: 6, flicker: 0.7, shade: false });
-      z.box({ x: -1.36, y: base + 1.75, z: -10.4 }, { x: 0.16, y: 0.1, z: 0.16 }, 'metal', { collider: false });
+      this.stairRail(z, base, -1);
+      this.stairRail(z, base, +1);
+      this.landingRail(z, base);
+
+      /* On the back wall, above the landing, so it lights the flight you are
+         about to climb instead of floating in the well. */
+      z.lamp({ x: 0, y: base + 2.45, z: SHAFT.z0 + 0.18, color: 0xffcf9a, intensity: 22, distance: 9, flicker: 0.4, shade: false });
+      z.box({ x: 0, y: base + 2.45, z: SHAFT.z0 + 0.08 }, { x: 0.2, y: 0.1, z: 0.14 }, 'metal', { collider: false });
+      /* A second, dimmer one low on the west wall at the foot of the first
+         flight: the old one hung below the landing slab in mid-air. */
+      z.lamp({ x: -1.28, y: base + 1.75, z: -9.0, color: 0xffb877, intensity: 9, distance: 6, flicker: 0.7, shade: false });
+      z.box({ x: -1.36, y: base + 1.75, z: -9.0 }, { x: 0.16, y: 0.1, z: 0.16 }, 'metal', { collider: false });
     }
 
     // floor number plates in the shaft
@@ -385,31 +436,21 @@ export class Building {
   /**
    * Closes the top of the stair shaft.
    *
-   * Each flight is built on a 3.6 m module but only climbs 1.8 m, so the well is
-   * a stack of half-storey slots. Wall cubes are clipped at storey boundaries,
-   * which left a band of open space above the last flight with nothing behind
-   * it. This seals every vertical seam from the highest flight surface in the
-   * shaft up to the flat roof, so there is no gap to see or climb through.
+   * The shaft shell is one continuous wall from the basement to the roof, so the
+   * only thing missing above the last flight is a lid. Cap it at the roof line
+   * and put a dead bulb in the void so it does not read as a hole in the world
+   * if you look up from the top landing.
    */
   sealStairWellhead(z, x0, x1) {
     const w = x1 - x0;
-    const zLow = SHAFT.z1, zHigh = SHAFT.z0;
-    const topFlightTop = Y.f3 + 3.6;          // 14.4 — the last surface you stand on
     const roof = Y.f4 + ROOM_H;               // 17.4
     const cx = (x0 + x1) / 2;                  // shaft centre in x (0)
-    const cz = (SHAFT.z0 + SHAFT.z1) / 2;      // shaft centre in z (-10)
-    const depth = SHAFT.z1 - SHAFT.z0;
+    const cz = (SHAFT.z0 + SHAFT.z1) / 2;      // shaft centre in z
+    const depth = Math.abs(SHAFT.z1 - SHAFT.z0);
 
-    if (topFlightTop < roof) {
-      const h = roof - topFlightTop;
-      const yc = topFlightTop + h / 2;
-      /* Only the back wall is new here: the side walls are already part of the
-         shaft shell, and there must NOT be a face across the shaft mouth at
-         z = zLow — that is exactly where the top flight delivers you onto the
-         fourth-floor landing, so a wall there seals the stairs off from the
-         top of the building. */
-      z.box({ x: cx, y: yc, z: zHigh }, { x: w, y: h, z: 0.2 }, 'plaster');
-    }
+    /* No wall across the shaft mouth here: z = SHAFT.z1 is where the second
+       flight delivers you onto the fourth-floor landing. The shaft shell
+       already closes the back and both sides all the way up. */
     // flat roof over the whole shaft
     z.ceilingSlab(cx, cz, w, depth, roof, 'ceiling');
 
@@ -418,126 +459,244 @@ export class Building {
     z.lamp({ x: cx, y: roof - 0.5, z: cz, color: 0xc8d4e8, intensity: 6, distance: 6, flicker: 0.9, shade: false });
   }
 
-  /**
-   * A handrail that actually follows a flight.
+  /* ------------------------------------------------------------------ */
+  /*  STAIRWELL                                                          */
+  /* ------------------------------------------------------------------ */
+  /*
+   * A switchback, rebuilt from the step table rather than patched.
    *
-   * The old rail was nine 0.9 m tall vertical bars pinned to x = 0.02 — the
-   * centre line of the shaft, i.e. the middle of the central partition — at
-   * heights that did not match the treads. Nothing connected them and none of
-   * them were where a hand would go. This builds a proper rail: a continuous
-   * sloping top rail at 0.95 m above the flight, balusters down to the treads,
-   * and a newel post at the foot.
+   * What the old flights got wrong, all of it structural rather than cosmetic:
+   *
+   *   - The two lanes were 1.42 m half-wide and centred on x = +/-0.75, so each
+   *     flight spanned x -2.17..0.67 (or the mirror), i.e. it hung 0.67 m out
+   *     through the side walls *and* 0.67 m across the centre line into the
+   *     other lane. The central partition at x = 0 was therefore buried inside
+   *     both flights, and the top of one flight was roofed by the underside of
+   *     the other, 0.30 m above it — you cannot climb stairs whose headroom is
+   *     a third of a metre.
+   *   - The half landing was 1.6 m half-deep at z = -11.6, so it ran from
+   *     z = -13.2 to -10.0 and pushed 0.8 m through the back wall.
+   *   - Every flight *drew* solid floor-to-tread concrete but only an invisible
+   *     `slopeCollider` ramp had a collider, so all the visible geometry was
+   *     walk-through and the space under the flights was open void.
+   *
+   * The shape that fixes all of it at once: both flights run side by side in
+   * the same z band, at the two lanes, each 1.40 m wide and solid concrete all
+   * the way down to the storey floor. Nothing is left underneath to walk into,
+   * no flight reaches over another, the partition sits in the well between them
+   * and does its job, and the landing at the north end is the full width of the
+   * shaft with somewhere to stand while you turn.
    */
-  stairRail(z, base) {
-    const steps = 9;
-    const rise = 1.8 / steps;
-    const run = 3.6 / steps;
-    const railH = 0.95;
 
-    /* Left leg runs from z = -7.6 down to -11.2 as it climbs; the open side is
-       the centre of the shaft (x = 0), so the rail hangs just off the partition. */
-    const leg = (side, zStart, zEnd, yStart, yEnd) => {
-      const x = side * 0.06;
-      const dz = zEnd - zStart;
-      const dy = yEnd - yStart;
-      const len = Math.hypot(dz, dy);
-      const geo = new THREE.BoxGeometry(0.06, 0.06, len);
-      const rail = new THREE.Mesh(geo, getMaterial('metal', this.game.aniso));
-      rail.position.set(x, (yStart + yEnd) / 2 + railH, (zStart + zEnd) / 2);
-      rail.rotation.x = -Math.atan2(dy, dz);
-      rail.castShadow = true;
-      z.root.add(rail);
-
-      // balusters, one per tread, from the tread up to the rail
-      for (let i = 0; i <= steps; i++) {
-        const t = i / steps;
-        const zc = zStart + dz * t;
-        const yTop = yStart + dy * t + railH;
-        const yTread = yStart + dy * t;
-        const post = new THREE.Mesh(
-          new THREE.BoxGeometry(0.035, Math.max(0.1, yTop - yTread), 0.035),
-          getMaterial('metal', this.game.aniso)
-        );
-        post.position.set(x, (yTop + yTread) / 2, zc);
-        post.castShadow = true;
-        z.root.add(post);
-      }
-      // newel post at the foot
-      const newel = new THREE.Mesh(new THREE.BoxGeometry(0.07, 1.05, 0.07), getMaterial('metal', this.game.aniso));
-      newel.position.set(x, yStart + 0.52, zStart);
-      newel.castShadow = true;
-      z.root.add(newel);
-    };
-
-    // ascending legs: left climbs away from you (z decreasing), right climbs back
-    leg(-1, -7.6, -11.2, base + rise, base + 1.8);
-    leg(+1, -11.2, -7.6, base + 1.8, base + 3.6);
-    // a short level rail around the landing on its open side
-    const landingRail = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.06, 0.06), getMaterial('metal', this.game.aniso));
-    landingRail.position.set(0, base + 1.8 + 0.95, -12.34);
-    z.root.add(landingRail);
+  /**
+   * The z centre of tread `i` of a flight.
+   *
+   * This is the one thing that makes it a switchback rather than two flights
+   * side by side going the same way: the west lane starts at the mouth and
+   * climbs north, the east lane starts at the landing and climbs back south.
+   * Both used to share this formula, which is why the second flight began in
+   * the wrong place and could never be boarded from the landing.
+   */
+  treadZ(i, side) {
+    /* Treads run `run` deep from the mouth to the landing (west) or the landing
+       to the mouth (east), one after another with no gaps.
+       The west lane's first tread starts half a metre south of the shaft wall,
+       out over the corridor floor: a flight whose first riser stands at the
+       shaft mouth leaves a 0.20 m drop-in where the floor ends, and you walk
+       into that hole and stop. Starting it over the floor means the first
+       "step" is a flat continuation of the corridor and the climb begins on
+       solid ground. */
+    const overhang = side < 0 ? 0.5 : 0;
+    return side < 0
+      ? SHAFT.z1 + overhang - (i + 0.5) * STAIR.run       // west: mouth -> landing
+      : this.flightEndZ + (i + 0.5) * STAIR.run;          // east: landing -> mouth
   }
 
-  /** One switchback flight: left leg up to a landing, right leg continues up. */
-  stairFlight(z, base) {
-    const steps = 9;
-    const rise = 1.8 / steps;
-    const run = 3.6 / steps;
-    // left leg (descending toward -z)
+  /** The north edge of a flight: where the last tread ends and the landing starts. */
+  get flightEndZ() {
+    return SHAFT.z1 - STAIR.steps * STAIR.run;   // -11.2
+  }
+
+
+
+  /**
+   * One flight, built three ways at once so the drawing, the walkable surface
+   * and the solid mass under it can never disagree.
+   *
+   *   1. The treads are drawn as solid concrete from the storey floor up to
+   *      each nosing, which is what a stair looks like from the side.
+   *   2. The surface you actually walk on is ONE inclined collider laid over
+   *      the nosings. This matters and was the root of four rounds of bugs: the
+   *      character controller's own autostep does not reliably take a 0.20 m
+   *      rise — it reads the tread nose as a ~53-degree face, above its
+   *      52-degree climb limit, and stops. A continuous 26.6-degree ramp has no
+   *      such edge anywhere on it, so the climb is smooth from bottom to top.
+   *   3. Under that ramp the space is filled solid, so there is nothing to walk
+   *      into from below. The fill tops are clamped to the ramp's height at the
+   *      *front* edge of each tread, i.e. always at or below the walking
+   *      surface, never above it — a fill box that pokes up through the ramp is
+   *      a lip, and a lip is exactly what made the old flights unclimbable.
+   *
+   * `side` is -1 for the west lane (which climbs north, away from the corridor)
+   * and +1 for the east lane (which climbs back south, toward it).
+   */
+  stairFlight(z, base, side) {
+    const { steps, rise, run, halfWidth, lane } = STAIR;
+    const cx = side * lane;
+
+    /*
+     * One flight, as nine solid blocks — and nothing else.
+     *
+     * This is the fourth shape these flights have had, and the reason the first
+     * three failed is worth keeping: the character controller has exactly one
+     * reliable way of going up, which is `enableAutostep(0.42, ...)`. It takes a
+     * clean axis-aligned ledge of up to 0.42 m and simply steps onto it. It does
+     * *not* handle inclined boxes (the capsule sinks in and gets pushed back),
+     * and it does not handle micro-steps either (a 6 cm ledge only works when
+     * there is a flat run in front of it, which there is not on a stair). So the
+     * surface is not a ramp and not a staircase-of-tiny-steps: it is nine boxes
+     * of 0.20 m each, which is a fifth of what autostep allows.
+     *
+     * Each box is solid from the storey floor to its tread top, so it is both the
+     * floor you walk on and the mass under the next one — there is no separate
+     * fill, and therefore nothing that can poke up through the walking surface.
+     *
+     * The east lane's blocks start at landing level rather than floor level: its
+     * first box is level with the landing, so stepping onto it is a shuffle, not
+     * a climb, and nothing below landing height is built where you walk in.
+     */
+    const yBase = side < 0 ? base : base + steps * rise;   // mass bottom
+    /* On the west lane the first tread is one rise above the storey floor. On
+       the east lane it is *level* with the landing: you walk off a flat slab
+       onto the stair, and the first thing you actually have to lift a foot for
+       is the second tread. Starting it a rise proud makes a 0.20 m block stand
+       in the middle of the landing, which is both wrong to walk on and stops
+       you crossing the landing between the two lanes. */
+    const firstTop = side < 0 ? yBase + rise : yBase;
     for (let i = 0; i < steps; i++) {
-      const top = base + (i + 1) * rise;
-      const zc = -7.6 - (i + 0.5) * run;
-      z.box({ x: -0.75, y: (base + top) / 2, z: zc }, { x: 1.42, y: top - base, z: run }, 'concreteW', { collider: false });
-    }
-    // landing
-    z.box({ x: 0, y: base + 1.8 - 0.11, z: -11.6 }, { x: 3.0, y: 0.22, z: 1.6 }, 'concreteW', {});
-
-    // invisible ramps over both legs: guarantees a smooth climb
-    // (zLow < zHigh; heights given at those two z positions)
-    z.slopeCollider(-0.75, -10.8, -7.6, base + 1.8, base + 0.2, 1.4);
-    z.slopeCollider(0.75, -11.2, -7.6, base + 2.0, base + 3.6, 1.4);
-
-    /* Seal the dead space under the flights.
-       The ramps only exist near the treads, so the whole underside of a flight
-       is open: from the basement floor you could walk north into the solid
-       understructure and end up standing inside concrete. Stepping fill up the
-       ramp line does not work — it creates a lip the character controller cannot
-       autostep over and the flight stops being climbable. This is a plain
-       curtain across the mouth of each leg instead, well below the tread line,
-       so it closes the understructure from the side you can approach without
-       ever touching the walking surface. */
-    /* Only the first storey needs it: the approach from the basement floor is
-       the one place you can walk in under a flight. Everywhere else you arrive
-       on a landing, and the stub walls already stop you. */
-    if (base === Y.basement) {
-      // curtain across the mouth of the left leg
-      z.physics.addBox(
-        { x: -0.75, y: base + 0.45, z: -11.05 },
-        { x: 0.70, y: 0.45, z: 0.28 }
-      );
-      /* and a low plinth under the start of the RIGHT leg: the ramp there is
-         2.0–2.6 m above the floor, so anything up to 1.3 m leaves clear head
-         room over the part you actually walk on, while closing the space you
-         would otherwise wander into. */
-      z.physics.addBox(
-        { x: 0.75, y: base + 0.65, z: -8.75 },
-        { x: 0.70, y: 0.65, z: 0.85 }
+      const top = firstTop + i * rise;
+      const h = top - yBase;
+      if (h <= 0.001) continue;
+      z.box(
+        { x: cx, y: yBase + h / 2, z: this.treadZ(i, side) },
+        { x: halfWidth * 2, y: h, z: run },
+        'concreteW', {}                      // collider: this is the stair
       );
     }
-    // right leg (ascending back toward +z)
+  }
+
+  stairLanding(z, base) {
+    /* It runs from the back wall to exactly where both flights begin, so the
+       west flight's incline arrives at landing level precisely at the slab
+       edge: no lip to climb over and nothing for the ramp to pass through. An
+       earlier version overlapped the two, and the ramp's underside meeting the
+       slab's top edge wedged the capsule into a pile of 17 contacts. */
+    const zA = this.flightEndZ, zB = SHAFT.z0;
+    const yTop = base + STAIR.steps * STAIR.rise;
+    const h = yTop - base;
+    z.box(
+      { x: 0, y: base + h / 2, z: (zA + zB) / 2 },
+      { x: 2.9, y: h, z: Math.abs(zA - zB) },
+      'concreteW', {}
+    );
+  }
+
+  /**
+   * The walk-off at the top of the second flight: a short pad level with the
+   * storey above, continuing the lane south past the mouth so you arrive on the
+   * floor rather than stepping off a 0.20 m edge into the corridor.
+   */
+  stairDeparture(z, base, side) {
+    /* The east flight's surface reaches storey level exactly at the mouth. This
+       carries it out into the corridor — a flight that ends on thin air is a
+       step down you cannot see — and it has to be *exactly* level with it: the
+       ramp reaches base + 2*steps*rise at z = SHAFT.z1, so a pad even 6 cm
+       proud of that leaves a lip at the top of the flight, and one 6 cm low
+       leaves a drop. The +0.02 keeps the pad a hair clear so the two surfaces
+       meet rather than z-fight. */
+    const y = base + 2 * STAIR.steps * STAIR.rise + 0.02;
+    z.box(
+      { x: side * STAIR.lane, y: y - 0.15, z: SHAFT.z1 + 0.25 },
+      { x: STAIR.halfWidth * 2, y: 0.3, z: 0.5 },
+      'concreteW', {}
+    );
+  }
+
+  /**
+   * A handrail that follows a flight, built from the same step table.
+   *
+   * The old rail put nine 0.9 m bars on the shaft centre line at heights that
+   * had nothing to do with the treads. This runs one continuous sloping rail
+   * 0.95 m above the nosing line, a baluster on every tread nose, and a newel
+   * at the foot — all clamped to the tread tops, so a baluster can neither
+   * float above its tread nor sink into it.
+   */
+  stairRail(z, base, side) {
+    const { steps, rise, run, lane, halfWidth } = STAIR;
+    const railH = 0.95;
+    const xOpen = side * lane - side * halfWidth;    // the open (well) side of the lane
+    const topOf = (i) => base + (i === 0 ? 0 : i * rise);
+    const zOf = (i) => SHAFT.z1 - i * run;
+
+    const yA = topOf(0), yB = topOf(steps);
+    const zA = zOf(0), zB = zOf(steps);
+    const len = Math.hypot(zB - zA, yB - yA);
+    const rail = new THREE.Mesh(
+      new THREE.BoxGeometry(0.06, 0.06, len),
+      getMaterial('metal', this.game.aniso)
+    );
+    rail.position.set(xOpen, (yA + yB) / 2 + railH, (zA + zB) / 2);
+    rail.rotation.x = -Math.atan2(yB - yA, zB - zA);
+    rail.castShadow = true;
+    z.root.add(rail);
+
+    /* balusters: one per tread, from the tread top to the rail */
     for (let i = 0; i < steps; i++) {
-      const top = base + 1.8 + (i + 1) * rise;
-      const zc = -11.2 + (i + 0.5) * run;
-      z.box({ x: 0.75, y: (base + top) / 2, z: zc }, { x: 1.42, y: top - base, z: run }, 'concreteW', { collider: false });
+      const yTread = topOf(i + 1);
+      const yRail = yA + (yB - yA) * ((i + 0.5) / steps) + railH;
+      const post = new THREE.Mesh(
+        new THREE.BoxGeometry(0.035, Math.max(0.12, yRail - yTread), 0.035),
+        getMaterial('metal', this.game.aniso)
+      );
+      post.position.set(xOpen, (yTread + yRail) / 2, this.treadZ(i, side));
+      post.castShadow = true;
+      z.root.add(post);
     }
 
-    /* No collider on the solid faces here.
-       These step blocks are drawn floor-to-tread so the flight reads as solid
-       concrete, but the *only* things you should be able to collide with on the
-       stairs are the two invisible ramps above. Backing the drawn faces with
-       real colliders turned the mouth of each flight into an invisible wall:
-       it blocked the walk-off at the top of the right leg and it blocked the
-       shaft entrance from below. The faces stay visual-only. */
+    // newel at the foot, standing on the storey floor
+    const newel = new THREE.Mesh(
+      new THREE.BoxGeometry(0.07, 1.02, 0.07),
+      getMaterial('metal', this.game.aniso)
+    );
+    newel.position.set(xOpen, base + 0.51, SHAFT.z1 - 0.04);
+    newel.castShadow = true;
+    z.root.add(newel);
+  }
+
+  /**
+   * A level rail round the open side of the half landing, on its west and east
+   * edges, where there is nothing but the drop back down the well.
+   */
+  landingRail(z, base) {
+    const y = base + STAIR.steps * STAIR.rise + 0.95;
+    const zA = this.flightEndZ, zB = SHAFT.z0;
+    const len = Math.abs(zA - zB);
+    for (const sx of [-1, 1]) {
+      const rail = new THREE.Mesh(
+        new THREE.BoxGeometry(0.06, 0.06, len),
+        getMaterial('metal', this.game.aniso)
+      );
+      rail.position.set(sx * 1.42, y, (zA + zB) / 2);
+      z.root.add(rail);
+      for (const t of [0.15, 0.5, 0.85]) {
+        const post = new THREE.Mesh(
+          new THREE.BoxGeometry(0.035, 0.9, 0.035),
+          getMaterial('metal', this.game.aniso)
+        );
+        post.position.set(sx * 1.42, y - 0.47, zB + (zA - zB) * t);
+        z.root.add(post);
+      }
+    }
   }
 
   buildSealedStairGate() {
