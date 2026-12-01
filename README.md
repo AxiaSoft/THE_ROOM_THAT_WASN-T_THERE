@@ -213,7 +213,7 @@ A Playwright harness in `test/` drives the real build (software WebGL in headles
 | `node test/mobile-ui.mjs` | the pockets panel opens and closes by every route on a touch device |
 | `node test/doors.mjs` | all 21 doors sit inside their openings, swing clear of the walls, close fully, and shove the player out of a swing instead of jamming |
 | `node test/fusebox.mjs` | the basement fuse box is findable in the dark, honest about its state, opens, and takes the fuse — by mouse and by thumb |
-| `node test/geometry.mjs` | no walk-through walls anywhere in the building, the stairwell is sealed above the top flight and still climbable, every stairwell lamp is mounted, the handrails follow the flights, and every hanging picture has a surface behind it |
+| `node test/geometry.mjs` | no walk-through walls anywhere in the building, every storey reachable from the stairs in both directions, the stairwell sealed above the top flight, every stairwell lamp is mounted, the handrails follow the flights, and every hanging picture has a surface behind it |
 
 All tests take `URL=` to point at another server and `CHROME_PATH=` to use a
 system Chromium instead of Playwright's download:
@@ -268,6 +268,14 @@ apartments missing or floating. All four were real:
   shade floating off the bulb. The landing pendants had the same problem from the
   other side: the shaft is an open well, so there was no ceiling to hang them
   from. Both are wall-bracketed now.
+- **walls that blocked the stairs.** Backing the drawn flight faces with
+  colliders (below) put an invisible wall across the mouth of every flight, which
+  blocked the walk-off at the top of each climb. The step blocks are visual only;
+  the only thing you collide with on the stairs is the pair of ramps. The
+  bricked-up "sealed opening" was also centred on `x = -0.75` — square across the
+  flight path between the third floor and the stairs, which is the *only* route up
+  or down, so it did not hide a passage, it closed a floor. It now sits flush
+  against the side wall with no collider.
 - **the handrails.** They were nine loose 0.9 m bars pinned to x = 0.02 — the
   centre line of the shaft, down the middle of the central partition — at heights
   that did not follow the treads. Replaced with a continuous sloping top rail on
