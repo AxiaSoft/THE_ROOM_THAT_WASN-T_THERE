@@ -1,6 +1,7 @@
 import { chromium, devices } from 'playwright';
+import { URL as TEST_URL, launch, waitForMenu } from './env.mjs';
 const iPhone = devices['iPhone 13'];
-const browser = await chromium.launch({ args: ['--no-sandbox','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-gpu-sandbox'] });
+const browser = await launch();
 const ctx = await browser.newContext({ ...iPhone, viewport: { width: 844, height: 390 }, screen: { width: 844, height: 390 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
 const page = await ctx.newPage();
 const errs = [];
@@ -9,7 +10,7 @@ page.on('console', m => { if (m.type()==='error') { errs.push(m.text()); console
 const cdp = await ctx.newCDPSession(page);
 const touch = (type, points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points });
 
-await page.goto('http://127.0.0.1:8080/');
+await page.goto(TEST_URL);
 await page.waitForFunction(() => !document.getElementById('menu').classList.contains('hidden'), { timeout: 120000 });
 await page.tap('.mbtn[data-act="new"]');
 await page.waitForTimeout(2200);

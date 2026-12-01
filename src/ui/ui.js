@@ -144,6 +144,26 @@ export class UI {
     this.el.cassClose.addEventListener('click', () => this.closeCassette());
     this.el.cassPlay.addEventListener('click', () => this.playCassette());
     this.el.cassStop.addEventListener('click', () => this.stopCassette());
+    this.bindInventoryClose();
+    /* the same courtesy for the other full-screen panels: tap the dimmed
+       background to get back to the game */
+    this.dismissOnBackdrop('reader', () => this.closeReader());
+  }
+
+  /** dismiss a modal when a press starts and ends on its dim backdrop */
+  dismissOnBackdrop(modal, close) {
+    const el = this.el[modal];
+    if (!el) return;
+    const inner = el.firstElementChild;
+    let armed = false;
+    el.addEventListener('pointerdown', (e) => {
+      armed = !inner || !inner.contains(e.target);
+    }, true);
+    el.addEventListener('pointerup', (e) => {
+      const onBackdrop = !inner || !inner.contains(e.target);
+      if (armed && onBackdrop) close();
+      armed = false;
+    }, true);
   }
 
   updateSaveInfo() {
@@ -280,6 +300,50 @@ export class UI {
   toggleInventory() {
     if (this.state.modal === 'inventory') this.closeInventory();
     else if (!this.state.modal) this.openInventory();
+  }
+
+  /**
+   * Closes the pockets on a tap outside the panel, and on a second press of the
+   * POCKETS button. On a phone the touch layer is hidden while a modal is open,
+   * so before this the only way out was a hardware Escape key the player does
+   * not have — the panel simply stuck.
+   *
+   * Only a press that starts and ends on the backdrop counts, so dragging the
+   * item list does not dismiss it by accident.
+   */
+  bindInventoryClose() {
+    const el = this.el.inventory;
+    const panel = el?.querySelector('.inv-wrap');
+    if (!el || !panel) return;
+    let downOnBackdrop = false;
+
+    el.addEventListener('pointerdown', (e) => {
+      downOnBackdrop = !panel.contains(e.target);
+    }, true);
+
+    el.addEventListener('pointerup', (e) => {
+      if (!downOnBackdrop || panel.contains(e.target)) return;
+      downOnBackdrop = false;
+      this.closeInventory();
+    }, true);
+
+    el.addEventListener('pointercancel', () => { downOnBackdrop = false; }, true);
+
+    // a big, obvious way out for touch players
+    const head = el.querySelector('.inv-head');
+    if (head && !head.querySelector('.inv-close')) {
+      const btn = document.createElement('button');
+      btn.className = 'inv-close';
+      btn.type = 'button';
+      btn.setAttribute('aria-label', 'Close pockets');
+      btn.innerHTML = '&#10005;<span>CLOSE</span>';
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.game.audio.play('ui_click', { volume: 0.6 });
+        this.closeInventory();
+      });
+      head.appendChild(btn);
+    }
   }
 
   /* ---------------- reader ---------------- */

@@ -105,7 +105,7 @@ The game runs at the same URL on touch devices. It detects a coarse pointer / to
 | **tap** the world | interact with whatever is under the crosshair |
 | **E** button | the same interaction, if you prefer a button |
 | **LIGHT** | flashlight on / off (it starts on) |
-| **POCKETS** | inventory — tap an item to examine it, tap outside to close |
+| **POCKETS** | inventory — tap an item to examine it. Close it with the **✕ CLOSE** button, by tapping the dimmed edge around the panel, or by pressing POCKETS again |
 | **CROUCH** | toggle crouch |
 | **⛶** | fullscreen + try to lock landscape |
 | **II** | pause menu (save, settings, quit) |
@@ -210,8 +210,37 @@ A Playwright harness in `test/` drives the real build (software WebGL in headles
 | `node test/mobile.mjs` | iPhone 13 context: touch mode detected, mobile preset applied, on-screen controls appear only while playing |
 | `node test/mobile2.mjs` | real touch events via CDP: joystick moves the player 4 m, drag-look rotates the camera, tap-to-interact opens a drawer, LIGHT/CROUCH/POCKETS/PAUSE all work |
 | `node test/mobile5.mjs` | layout audit at 568×320 and 320×568 — no overlapping controls, no horizontal scroll |
+| `node test/mobile-ui.mjs` | the pockets panel opens and closes by every route on a touch device |
+| `node test/doors.mjs` | all 21 doors sit inside their openings, swing clear of the walls, close fully, and shove the player out of a swing instead of jamming |
+
+All tests take `URL=` to point at another server and `CHROME_PATH=` to use a
+system Chromium instead of Playwright's download:
+
+```bash
+URL=http://127.0.0.1:8080/ CHROME_PATH=/usr/bin/chromium node test/doors.mjs
+```
 
 ---
+
+## Doors
+
+Every doorway in the building hangs a real leaf on a real hinge, and three
+things used to be wrong with them:
+
+- **the leaf sat a full width away from its opening.** `doorway()` mixed two
+  different rotation conventions, so the hinge landed on the wrong edge for every
+  door whose yaw was not 0 or π. Closed, you could see a door-sized gap beside
+  the leaf; open, the leaf swept through the wall it was supposed to divide. The
+  four corridor doors on every floor and the double front doors were all offset.
+- **the swing was hard-coded towards the corridor**, so leaves opened straight
+  into the opposite wall. `settleSwings()` now sweeps both directions against the
+  finished physics world (yaw-aware, and sampled up the full height of the leaf
+  so a washbasin counts) and picks the free one. Where neither is completely
+  free, the leaf stops just short of the wall, like a door on a short chain.
+- **a door opening onto the player jammed half-open** against them. The player
+  is a kinematic capsule and Rapier will not push one kinematic body with
+  another, so the leaf now shoves them out of its arc in software and finishes
+  the swing.
 
 ## Notes
 

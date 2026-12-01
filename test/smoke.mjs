@@ -1,16 +1,11 @@
-import { chromium } from 'playwright';
+import { chromium, devices } from 'playwright';
+import { URL as TEST_URL, launch, waitForMenu } from './env.mjs';
 
-const URL = process.env.URL || 'http://127.0.0.1:8080/';
+const URL = process.env.URL || TEST_URL;
 const errors = [];
 const logs = [];
 
-const browser = await chromium.launch({
-  args: [
-    '--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader',
-    '--enable-unsafe-swiftshader', '--disable-gpu-sandbox',
-    '--ignore-gpu-blocklist', '--enable-webgl', '--disable-dev-shm-usage'
-  ]
-});
+const browser = await launch();
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
 page.on('console', (m) => {
   logs.push(`[${m.type()}] ${m.text()}`);

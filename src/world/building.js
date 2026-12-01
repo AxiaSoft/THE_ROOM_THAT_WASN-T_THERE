@@ -99,6 +99,9 @@ export class Building {
     this.buildSealedStairGate();
 
     for (const z of Object.values(this.zones)) this.finish(z);
+
+    // every wall exists now: let each door pick the swing that stays clear
+    P.settleSwings(this.game.physics, this.doorList);
   }
 
   /* ================================================================== */
@@ -171,13 +174,17 @@ export class Building {
     ], 0.24);
 
     // front doors (double, hinged) -------------------------------------------------
+    /* `x` is the centre of each leaf's own opening, so the pair forms the
+       2.0 m entrance centred on x = 0. These two used to pass their hinge
+       position instead, which hung both leaves half a metre off — outside the
+       opening on one side and overlapping in the middle on the other. */
     this.frontDoor = this.door(z, {
-      x: -1.0, z: 12, y, yaw: 0, width: 1.0, height: 2.4, number: null,
+      x: -0.5, z: 12, y, yaw: 0, width: 1.0, height: 2.4, number: null,
       material: 'doorPale', locked: false, hinge: 'left', id: 'front_a', tags: ['front']
     });
     this.frontDoor.name = 'Front door';
     this.frontDoor2 = this.door(z, {
-      x: 1.0, z: 12, y, yaw: 0, width: 1.0, height: 2.4,
+      x: 0.5, z: 12, y, yaw: 0, width: 1.0, height: 2.4,
       material: 'doorPale', locked: false, hinge: 'right', id: 'front_b', tags: ['front']
     });
     this.frontDoor2.name = 'Front door';

@@ -7,7 +7,10 @@ export { RAPIER };
  * kinematic capsule character controller with autostep + slope handling.
  */
 export class Physics {
-  constructor() {
+  constructor(game = null) {
+    /* back-reference so world code (doors pushing the player aside) can reach
+       the player/room without threading it through every call */
+    this.game = game;
     this.world = null;
     this.ready = false;
     this.accumulator = 0;
@@ -46,7 +49,13 @@ export class Physics {
     const col = this.world.createCollider(desc);
     this.bodies.push(col);
     if (!this.colliderInfo) this.colliderInfo = new Map();
-    this.colliderInfo.set(col.handle, { pos, half });
+    /* `half` alone describes an axis-aligned box; keep the yaw so build-time
+       checks (door swing arcs) can ask the same question Rapier answers. */
+    this.colliderInfo.set(col.handle, {
+      pos, half, yaw,
+      minY: pos.y - half.y,
+      maxY: pos.y + half.y
+    });
     return col;
   }
 

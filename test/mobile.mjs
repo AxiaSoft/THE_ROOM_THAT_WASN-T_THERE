@@ -1,6 +1,7 @@
 import { chromium, devices } from 'playwright';
+import { URL as TEST_URL, launch, waitForMenu } from './env.mjs';
 const iPhone = devices['iPhone 13'];
-const browser = await chromium.launch({ args: ['--no-sandbox','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-gpu-sandbox'] });
+const browser = await launch();
 const ctx = await browser.newContext({
   ...iPhone,
   viewport: { width: 844, height: 390 },      // landscape phone
@@ -11,7 +12,7 @@ const page = await ctx.newPage();
 const errs = [];
 page.on('pageerror', e => { errs.push(e.message); console.log('PAGEERR', e.message); });
 page.on('console', m => { if (m.type()==='error') { errs.push(m.text()); console.log('CONSOLE-ERR', m.text()); } });
-await page.goto('http://127.0.0.1:8080/');
+await page.goto(TEST_URL);
 await page.waitForFunction(() => !document.getElementById('menu').classList.contains('hidden'), { timeout: 120000 });
 await page.waitForTimeout(1500);
 const info = await page.evaluate(() => ({
