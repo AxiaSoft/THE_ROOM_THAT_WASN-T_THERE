@@ -213,7 +213,7 @@ A Playwright harness in `test/` drives the real build (software WebGL in headles
 | `node test/mobile-ui.mjs` | the pockets panel opens and closes by every route on a touch device |
 | `node test/doors.mjs` | all 21 doors sit inside their openings, swing clear of the walls, close fully, and shove the player out of a swing instead of jamming |
 | `node test/fusebox.mjs` | the basement fuse box is findable in the dark, honest about its state, opens, and takes the fuse — by mouse and by thumb |
-| `node test/geometry.mjs` | no walk-through walls anywhere in the building, every storey reachable from the stairs in both directions, the stairwell sealed above the top flight, every stairwell lamp is mounted, the handrails follow the flights, and every hanging picture has a surface behind it |
+| `node test/geometry.mjs` | no walk-through walls anywhere in the building, every storey reachable from the stairs in both directions, no walking into the understructure of the flights, the stairwell sealed above the top flight, every stairwell lamp is mounted, the handrails follow the flights, and every hanging picture has a surface behind it |
 
 All tests take `URL=` to point at another server and `CHROME_PATH=` to use a
 system Chromium instead of Playwright's download:
@@ -268,6 +268,23 @@ apartments missing or floating. All four were real:
   shade floating off the bulb. The landing pendants had the same problem from the
   other side: the shaft is an open well, so there was no ceiling to hang them
   from. Both are wall-bracketed now.
+- **the dead space under the flights.** The step blocks are drawn solid from the
+  storey floor up, but only the invisible ramps had colliders — so under every
+  flight was open floor. From the basement you could walk four metres north into
+  the understructure and end up standing inside the drawn concrete. A stepped
+  fill up the ramp line does *not* work (it leaves a lip the character controller
+  cannot autostep over, and the flight stops being climbable), so the first
+  storey instead has a curtain across the mouth of each leg, well below the tread
+  line: it closes the approach from the basement floor without ever touching the
+  walking surface.
+- **a shelf in the basement doorway.** It stood squarely at the foot of the
+  stairs, in the only way in and out of the basement. Moved to the east wall.
+- **the basement doorway was 1.5 m off the shaft.** `at: 7.0` measured from
+  `x = -8.5` puts a three-metre opening centred on `x = -1.5`, not on the shaft
+  at `x = 0`, leaving about a metre of masonry in the way of the walk out.
+- **a toilet half inside a wall.** At `z = -7.0` with the north wall face at
+  `z = -7.31`, half the cistern was in the plaster and the bowl blocked the
+  bathroom doorway.
 - **walls that blocked the stairs.** Backing the drawn flight faces with
   colliders (below) put an invisible wall across the mouth of every flight, which
   blocked the walk-off at the top of each climb. The step blocks are visual only;
