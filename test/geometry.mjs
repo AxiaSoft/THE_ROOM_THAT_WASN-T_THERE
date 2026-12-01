@@ -88,7 +88,7 @@ try {
   const allowed = (g) =>
     (Math.abs(g.line + 7.6) < 0.02 && g.from >= -2.0 && g.to <= 2.0) ||
     (Math.abs(g.line - 8.0) < 0.02 && g.from >= -6.3 && g.to <= -3.7) ||
-    (Math.abs(g.line - 14.2) < 0.02 && g.from >= -2.0 && g.to <= 2.0);
+    (Math.abs(g.line - 14.2) < 0.02 && g.from >= -2.0 && g.to <= 2.0);  // shaft mouth onto the f4 landing
   const unexpected = gaps.filter((g) => !allowed(g));
   ok(unexpected.length === 0,
     'every wall line is continuous except the two designed openings',
@@ -146,7 +146,10 @@ try {
   ok(shaft.roofAt !== null && shaft.roofAt > 17 && shaft.roofAt < 18,
     'the shaft has a ceiling above the last storey', `y=${shaft.roofAt}`);
 
-  const climb = await page.evaluate(() => {
+  /* Nothing may stand in the flight path. The route between the third floor and
+     the stairs is the only way up or down, so anything parked on it does not
+     block a doorway, it blocks a floor. */
+  const routes = await page.evaluate(() => {
     const g = window.__game;
     const keys = new Set();
     const stub = { consumeMouse: () => ({ dx: 0, dy: 0 }), isDown: (c) => keys.has(c), pressed: () => false };
@@ -157,14 +160,29 @@ try {
       keys.clear();
       return +g.player.position.y.toFixed(2);
     };
-    tp(-0.75, 0, -6.5);
-    const afterClimbA = walk('KeyW', 5);
-    walk('KeyD', 1.3);
-    const afterClimbB = walk('KeyS', 5);
-    return { afterClimbA, afterClimbB };
+    const out = [];
+    // up: enter on the left, climb, cross the landing, climb the right leg
+    for (const [name, base] of [['ground', 0], ['f1', 3.6], ['f2', 7.2], ['f3', 10.8]]) {
+      tp(-0.75, base, -6.9);
+      walk('KeyW', 5.0); walk('KeyD', 1.4);
+      const y = walk('KeyS', 5.5);
+      out.push({ dir: 'up', from: name, want: +(base + 3.6).toFixed(1), got: y });
+    }
+    // down: enter on the right, descend, cross, descend the left leg
+    for (const [name, upper] of [['f3', 14.4], ['f2', 10.8], ['f1', 7.2], ['ground', 3.6]]) {
+      tp(0.75, upper, -7.0);
+      walk('KeyW', 5.5); walk('KeyA', 1.4);
+      const y = walk('KeyS', 5.0);
+      out.push({ dir: 'down', from: name, want: +(upper - 3.6).toFixed(1), got: y });
+    }
+    return out;
   });
-  ok(climb.afterClimbA > 1.5, 'the left leg of the switchback is climbable', `y=${climb.afterClimbA}`);
-  ok(climb.afterClimbB > 3.4, 'the right leg takes you up to the next storey', `y=${climb.afterClimbB}`);
+  const stuck = routes.filter((r) => Math.abs(r.got - r.want) > 0.35);
+  ok(stuck.length === 0,
+    'every storey is reachable from the stairs, in both directions',
+    stuck.length
+      ? stuck.map((s) => `${s.dir} from ${s.from}: wanted ${s.want}, stopped at ${s.got}`).join(' | ')
+      : `${routes.length} traversals, ground through floor 4`);
 
   /* ================================================================== */
   /* 4. stairwell lamps are mounted, not lying on the floor             */

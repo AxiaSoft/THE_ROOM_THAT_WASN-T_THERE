@@ -403,11 +403,12 @@ export class Building {
     if (topFlightTop < roof) {
       const h = roof - topFlightTop;
       const yc = topFlightTop + h / 2;
-      // side walls, back wall and the south face of the wellhead
-      z.box({ x: x0, y: yc, z: cz }, { x: 0.2, y: h, z: depth }, 'plaster');
-      z.box({ x: x1, y: yc, z: cz }, { x: 0.2, y: h, z: depth }, 'plaster');
+      /* Only the back wall is new here: the side walls are already part of the
+         shaft shell, and there must NOT be a face across the shaft mouth at
+         z = zLow — that is exactly where the top flight delivers you onto the
+         fourth-floor landing, so a wall there seals the stairs off from the
+         top of the building. */
       z.box({ x: cx, y: yc, z: zHigh }, { x: w, y: h, z: 0.2 }, 'plaster');
-      z.box({ x: cx, y: yc, z: zLow }, { x: w, y: h, z: 0.2 }, 'plaster');
     }
     // flat roof over the whole shaft
     z.ceilingSlab(cx, cz, w, depth, roof, 'ceiling');
@@ -502,18 +503,13 @@ export class Building {
       z.box({ x: 0.75, y: (base + top) / 2, z: zc }, { x: 1.42, y: top - base, z: run }, 'concreteW', { collider: false });
     }
 
-    /* The treads are drawn as solid blocks from the storey floor up to each
-       step, but only the invisible ramps carry colliders. At the mouth of the
-       shaft the right-hand leg therefore presented a 3.6 m high concrete face
-       with nothing behind it in the physics world: you could walk straight
-       through what looked like a wall and drop into the dead space under the
-       flight. This backs the two solid faces with real colliders.
-         - the south face of the right leg (the big one at the shaft mouth)
-         - the west face of the landing's supporting block               */
-    z.physics.addBox(
-      { x: 0.75, y: base + 1.8, z: SHAFT.z1 },
-      { x: 0.71, y: 1.8, z: 0.02 }
-    );
+    /* No collider on the solid faces here.
+       These step blocks are drawn floor-to-tread so the flight reads as solid
+       concrete, but the *only* things you should be able to collide with on the
+       stairs are the two invisible ramps above. Backing the drawn faces with
+       real colliders turned the mouth of each flight into an invisible wall:
+       it blocked the walk-off at the top of the right leg and it blocked the
+       shaft entrance from below. The faces stay visual-only. */
   }
 
   buildSealedStairGate() {
@@ -541,15 +537,22 @@ export class Building {
       t.repeat.set(1.2, 3.2);
       return t;
     })();
+    /* It sits against the SIDE wall, not across the middle of the shaft.
+       Centred on x = -0.75 it stood directly on the route between the third
+       floor and the stairs — the only way up or down — so it did not block a
+       hidden passage, it blocked the floor. Off to the side it still reads as a
+       bricked-up doorway you can put your hand on, and the stairs stay open. */
     const mat = new THREE.MeshStandardMaterial({ map: brickTex, roughness: 0.95 });
-    const wallMesh = new THREE.Mesh(new THREE.BoxGeometry(1.5, 2.95, 0.24), mat);
-    wallMesh.position.set(-0.75, y + 1.48, -7.45);
+    const wallMesh = new THREE.Mesh(new THREE.BoxGeometry(0.9, 2.95, 0.24), mat);
+    wallMesh.position.set(-1.0, y + 1.48, -7.45);
+    wallMesh.rotation.y = Math.PI / 2;         // face down the corridor, flush to the wall
     wallMesh.castShadow = true; wallMesh.receiveShadow = true;
     g.add(wallMesh);
     this.game.scene.add(g);
 
-    const col = this.physics.addBox({ x: -0.75, y: y + 1.48, z: -7.45 }, { x: 0.75, y: 1.48, z: 0.12 });
-    this.sealedWall = { group: g, mesh: wallMesh, collider: col, opened: false, y };
+    /* no collider: it is flush against the side wall tiles, and a collider here
+       is exactly what narrowed the stairs to a crawl */
+    this.sealedWall = { group: g, mesh: wallMesh, collider: null, opened: false, y };
 
     this.game.interact(wallMesh, {
       label: () => this.sealedWall.opened ? '' : 'Bricked-up opening',
