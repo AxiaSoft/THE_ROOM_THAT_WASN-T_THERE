@@ -69,11 +69,18 @@ export class Door {
     this.keyId = cfg.keyId || null;
     this.lockText = cfg.lockText || 'Locked.';
     this.openAngle = cfg.openAngle ?? Math.PI * 0.62;
+    /* Which way the leaf swings out of its frame. +1/-1 is picked at build
+       time by `chooseSwing()` so the door never opens through a wall. */
+    this.swingSign = cfg.swing === 'in' ? -1 : 1;
     this.hingeRight = cfg.hinge === 'right';
     this.isOpen = false;
     this.angle = 0;
     this.target = 0;
-    this.speed = 3.4;
+    this.speed = 2.9;
+    /* A door that swings into the space the player is standing in has to be
+       allowed to finish its arc; see the nudge logic in Building.update(). */
+    this.holdsForActor = cfg.holdsForActor !== false;
+    this.holdTime = 0;
     this.disabled = false;
     this.tags = new Set(cfg.tags || []);
     this.onUse = null;
@@ -156,10 +163,26 @@ export class Door {
     if (this.body?.collider) this.body.collider.setEnabled(v);
   }
 
+  /** local-space direction of the leaf: +1 hangs to the left of the hinge */
+  get leafDir() { return this.hingeRight ? -1 : 1; }
+
+  /**
+   * World position of the leading edge of the leaf at an arbitrary swing
+   * offset, in metres. Used to keep the door out of the walls.
+   */
+  leafTip(extraAngle, out = { x: 0, z: 0 }) {
+    const yaw = this.initialYaw + this.angle + extraAngle;
+    const lx = this.leafDir * this.width;
+    out.x = this.group.position.x + lx * Math.cos(yaw);
+    out.z = this.group.position.z - lx * Math.sin(yaw);
+    return out;
+  }
+
   open(animate = true) {
     if (this.isOpen) return;
     this.isOpen = true;
-    this.target = (this.hingeRight ? -1 : 1) * this.openAngle;
+    this.target = this.swingSign * this.openAngle;
+    this.holdTime = 0;
     this.setColliderEnabled(false);
     this.onStateChange?.(true);
   }
@@ -168,6 +191,7 @@ export class Door {
     if (!this.isOpen) return;
     this.isOpen = false;
     this.target = 0;
+    this.holdTime = 0;
     this.setColliderEnabled(true);
     this.onStateChange?.(false);
   }
@@ -176,12 +200,88 @@ export class Door {
 
   update(dt) {
     const diff = this.target - this.angle;
-    if (Math.abs(diff) > 0.0005) {
-      const step = Math.sign(diff) * Math.min(Math.abs(diff), dt * this.speed * 1.6);
-      this.angle += step;
-      this.group.rotation.y = this.initialYaw + this.angle;
-      this._syncCollider();
+    if (Math.abs(diff) <= 0.0005) return;
+
+    /* A leaf that swings open has to be free to finish its arc, but it must not
+       sweep through the player either. The door body is kinematic and so is the
+       character controller, and Rapier does not push one kinematic body with
+       another — so the nudge is done here, in the same plane the leaf sweeps
+       through. Never while the door is shutting. */
+    const opening = Math.abs(this.target) > Math.abs(this.angle);
+    if (opening && this.holdsForActor) {
+      const actor = this.kit.physics.game?.player ?? null;
+      if (actor?.position && this._shoveActorOut(actor, diff, dt)) this.holdTime = 0;
     }
+
+    const step = Math.sign(diff) * Math.min(Math.abs(diff), dt * this.speed);
+    this.angle += step;
+    this.group.rotation.y = this.initialYaw + this.angle;
+    this._syncCollider();
+  }
+
+  /**
+   * Keep the player out of the space the leaf is about to sweep. Returns true
+   * if they had to be moved.
+   */
+  _shoveActorOut(actor, diff, dt) {
+    const pos = actor.position;
+    const { x, z } = this.group.position;
+    const reach = this.width + 0.42;
+    const dx = pos.x - x;
+    const dz = pos.z - z;
+    const dist = Math.hypot(dx, dz);
+    if (dist > reach || dist < 1e-4) return false;
+    /* only bother when the player is standing near the leaf's own height band */
+    if (Math.abs(pos.y - this.group.position.y) > this.height) return false;
+
+    /* signed side of the leaf line, and how close the sweep will come */
+    const clearance = 0.40;                       // player capsule radius + skin
+    const yaw = this.initialYaw + this.angle;
+    const sx = Math.cos(yaw), sz = -Math.sin(yaw);   // leaf direction
+    const px = -sz, pz = sx;                         // perpendicular
+    const side = dx * px + dz * pz;
+    const along = Math.abs(dx * sx + dz * sz);
+    if (along > this.width + clearance) return false;      // beyond the leaf tip
+    if (Math.abs(side) > clearance) return false;   // already clear of the leaf
+
+    /* push them out along the perpendicular, away from the leaf's mid-plane */
+    const sign = side >= 0 ? 1 : -1;
+    const target = sign * (clearance + 0.02);
+    const move = target - side;
+    if (Math.abs(move) < 1e-4) return false;
+    actor.setPosition({
+      x: pos.x + px * move,
+      y: pos.y,
+      z: pos.z + pz * move
+    }, undefined);
+    return true;
+  }
+
+  /**
+   * Would advancing the leaf by `diff` sweep through `pos`? Samples the leaf's
+   * leading half only — that is the part that actually sweeps sideways.
+   */
+  _blocksActor(pos, diff, dt) {
+    const { x, z } = this.group.position;
+    const stand = Math.hypot(pos.x - x, pos.z - z);
+    if (stand > this.width + 1.05) return false;
+
+    const ahead = Math.min(Math.abs(diff), dt * this.speed * 6);
+    const tipNow = this.leafTip(0, { x: 0, z: 0 });
+    const tipNext = this.leafTip(Math.sign(diff) * ahead, { x: 0, z: 0 });
+
+    // does the player stand between where the edge is and where it is going?
+    const seg = (px, pz, ax, az, bx, bz) => {
+      const dx = bx - ax, dz = bz - az;
+      const len2 = dx * dx + dz * dz || 1e-6;
+      let t = ((px - ax) * dx + (pz - az) * dz) / len2;
+      t = Math.max(0.12, Math.min(1, t));            // ignore right at the hinge
+      const cx = ax + dx * t, cz = az + dz * t;
+      return Math.hypot(px - cx, pz - cz);
+    };
+    const dNow = seg(pos.x, pos.z, x, z, tipNow.x, tipNow.z);
+    const dNext = seg(pos.x, pos.z, x, z, tipNext.x, tipNext.z);
+    return Math.min(dNow, dNext) < 0.46;
   }
 
   get currentAngle() { return this.angle; }
@@ -201,22 +301,146 @@ export function doorway(kit, cfg) {
   kit.box({ x: sideB.x, y: y + height / 2, z: sideB.z }, { x: postW, y: height, z: t + 0.03 }, mat, { yaw, collider: false });
   kit.box({ x, y: y + height + 0.05, z }, { x: width + postW * 2, y: 0.1, z: t + 0.03 }, mat, { yaw, collider: false });
 
+  /* The hinge sits on one edge of the opening and the leaf grows from there
+     towards the other edge, so it must cover exactly [centre - w/2, centre + w/2].
+     Note that `off()` rotates by +yaw in the x/z plane while a THREE.Y rotation
+     maps local +X to (cos yaw, -sin yaw) — opposite z sign. Using `off()` here
+     pushed the hinge to the wrong end for every door whose yaw was not 0 or pi,
+     which slid the leaf a full width along the wall: it hung beside its own
+     opening (you could see straight through the gap) and, once open, swept
+     through the wall instead of the room. */
   const hinge = cfg.hinge === 'right';
-  const hingePos = hinge
-    ? off(width / 2, 0)
-    : off(-width / 2, 0);
+  const leafDir = hinge ? -1 : 1;                  // matches Door#leafDir
+  const hingeLocalX = -leafDir * (width / 2);      // hinge at the far edge
+  const hingePos = {
+    x: x + hingeLocalX * Math.cos(yaw),
+    z: z - hingeLocalX * Math.sin(yaw)
+  };
+  void off;
 
   const door = new Door(kit, {
     x: hingePos.x, y, z: hingePos.z, yaw,
     width, height, hinge: hinge ? 'right' : 'left',
     number: cfg.number, material: cfg.material || 'door',
-    locked: cfg.locked, keyId: cfg.keyId, lockText: cfg.lockText, tags: cfg.tags
+    locked: cfg.locked, keyId: cfg.keyId, lockText: cfg.lockText, tags: cfg.tags,
+    swing: cfg.swing, holdsForActor: cfg.holdsForActor
   });
   door.initialYaw = yaw;
   door.baseYaw = yaw;
   door.axis = yaw;
+  /* the frame above is split across posts/walls, so the leaf's swing is settled
+     once the whole building exists — see settleSwings() */
+  door.swingSign = 0;
   // panel is built along local +X; rotate so it faces correctly through the wall
   return door;
+}
+
+/**
+ * Picks, for every door, the swing direction whose arc stays clear of the
+ * static colliders.
+ *
+ * The old code always swung the leaf towards the corridor, which meant an
+ * apartment door opened across the corridor and straight into the opposite
+ * wall — visually the leaf buried itself in the wallpaper and, worse, closed
+ * onto the player standing in front of it. Both directions are swept against
+ * the finished physics world here and the free one wins; ties keep the
+ * outward swing so doors still open away from the room.
+ */
+export function settleSwings(physics, doors) {
+  const statics = [];
+  if (physics.colliderInfo) for (const v of physics.colliderInfo.values()) statics.push(v);
+
+  /**
+   * Does the leaf hit anything at swing `angle`? The leaf is a full-height
+   * panel, so it is sampled along its width *and* up its height — a bathroom
+   * washbasin only fouls the bottom of a door, and sweeping only at chest
+   * height used to miss that entirely.
+   */
+  const blocked = (door, angle, nearby) => {
+    const yaw = door.initialYaw + angle;
+    const dir = door.leafDir;
+    const cx = door.group.position.x;
+    const cz = door.group.position.z;
+    const base = door.group.position.y;
+    for (let i = 1; i <= 8; i++) {
+      const lx = dir * door.width * (i / 8);
+      const px = cx + lx * Math.cos(yaw);
+      const pz = cz - lx * Math.sin(yaw);
+      for (const f of [0.06, 0.3, 0.6, 0.9]) {
+        if (solidIn(nearby, px, pz, base + door.height * f)) return 1;
+      }
+    }
+    return 0;
+  };
+
+  function solidIn(list, px, pz, py) {
+    for (const b of list) {
+      if (py < b.minY + 0.02 || py > b.maxY - 0.02) continue;
+      const dx = px - b.pos.x;
+      const dz = pz - b.pos.z;
+      const yaw = b.yaw || 0;
+      const c = Math.cos(yaw), s = Math.sin(yaw);
+      const lx = dx * c - dz * s;
+      const lz = dx * s + dz * c;
+      if (Math.abs(lx) < b.half.x - 0.05 && Math.abs(lz) < b.half.z - 0.05) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Largest swing angle (radians) the leaf can reach before it bites into
+   * geometry. Coarse scan to find the first blocked step, then bisect for the
+   * boundary so the leaf stops flush against the wall instead of either
+   * clipping through it or hanging oddly far from it.
+   */
+  const reach = (door, sign, nearby) => {
+    const A = Math.abs(door.openAngle);
+    const STEP = 0.04;
+    let clear = 0;
+    let hit = Infinity;
+    for (let a = STEP; a <= A + 1e-6; a += STEP) {
+      if (blocked(door, sign * a, nearby)) { hit = a; break; }
+      clear = a;
+    }
+    if (hit === Infinity) return Infinity;
+    let lo = clear, hi = hit;
+    for (let k = 0; k < 10; k++) {
+      const mid = (lo + hi) / 2;
+      if (blocked(door, sign * mid, nearby)) hi = mid; else lo = mid;
+    }
+    return lo;
+  };
+
+  for (const door of doors) {
+    /* only boxes within the swing's neighbourhood can matter */
+    const R = door.width + 1.2;
+    const base = door.group.position.y;
+    const nearby = statics.filter((b) =>
+      Math.abs(b.pos.x - door.group.position.x) < R + b.half.x &&
+      Math.abs(b.pos.z - door.group.position.z) < R + b.half.z &&
+      b.maxY > base + 0.05 && b.minY < base + door.height - 0.05);
+
+    const back = door.hingeRight ? -1 : 1;   // legacy default: swing towards the hallway
+    const fwd = -back;
+    const reachBack = reach(door, back, nearby);
+    const reachFwd = reach(door, fwd, nearby);
+
+    let swing;
+    if (reachFwd === Infinity && reachBack === Infinity) swing = back;   // clear both ways
+    else if (reachBack === Infinity) swing = fwd;
+    else if (reachFwd === Infinity) swing = back;
+    else swing = reachFwd > reachBack + 0.05 ? fwd : back;               // both bite; take the later
+
+    door.swingSign = swing;
+
+    /* If the chosen direction grazes something before the full arc, stop the
+       leaf just short of it — a door on a short chain. Leaving it short beats
+       letting it end up inside a wall. */
+    const limit = swing === back ? reachBack : reachFwd;
+    if (limit < Math.abs(door.openAngle)) {
+      door.openAngle = Math.max(0.55, Math.min(Math.abs(door.openAngle), limit - 0.05));
+    }
+  }
 }
 
 /* ------------------------------------------------------------------ */

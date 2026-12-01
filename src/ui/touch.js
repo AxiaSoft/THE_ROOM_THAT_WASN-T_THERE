@@ -173,7 +173,11 @@ export class TouchControls {
         if (g.player) g.player.toggleFlashlight();
         break;
       case 'pockets':
-        if (g.state === 'playing') g.ui.toggleInventory();
+        /* while a panel is up this button is the way back out: it closes the
+           pockets (or the document you are reading) instead of doing nothing */
+        if (g.ui.state.modal === 'inventory') { g.ui.closeInventory(); break; }
+        if (g.ui.state.modal === 'reader') { g.ui.closeReader(); break; }
+        if (g.state === 'playing' && !g.ui.anyModalOpen()) g.ui.toggleInventory();
         break;
       case 'crouch':
         this.crouching = !this.crouching;

@@ -1,9 +1,10 @@
-import { chromium } from 'playwright';
-const browser = await chromium.launch({ args: ['--no-sandbox','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-gpu-sandbox'] });
+import { chromium, devices } from 'playwright';
+import { URL as TEST_URL, launch, waitForMenu } from './env.mjs';
+const browser = await launch();
 const page = await browser.newPage({ viewport: { width: 960, height: 560 } });
 const errs = [];
 page.on('pageerror', e => errs.push(e.message));
-await page.goto('http://127.0.0.1:8080/');
+await page.goto(TEST_URL);
 await page.waitForFunction(() => !document.getElementById('menu').classList.contains('hidden'), { timeout: 60000 });
 await page.waitForTimeout(2500);
 await page.screenshot({ path: 'test/ui-menu.png' });

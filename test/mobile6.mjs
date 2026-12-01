@@ -1,10 +1,11 @@
 import { chromium, devices } from 'playwright';
+import { URL as TEST_URL, launch, waitForMenu } from './env.mjs';
 const iPhone = devices['iPhone 13'];
-const b = await chromium.launch({ args: ['--no-sandbox','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-gpu-sandbox'] });
+const b = await launch();
 const ctx = await b.newContext({ ...iPhone, isMobile: true, hasTouch: true });
 const p = await ctx.newPage();
 const errs = []; p.on('pageerror', e => { errs.push(e.message); console.log('PAGEERR', e.message); });
-await p.goto('http://127.0.0.1:8080/');
+await p.goto(TEST_URL);
 await p.waitForFunction(() => !document.getElementById('menu').classList.contains('hidden'), { timeout: 120000 });
 await p.tap('.mbtn[data-act="new"]');
 await p.waitForTimeout(2200);

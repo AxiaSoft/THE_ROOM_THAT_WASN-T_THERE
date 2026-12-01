@@ -40,7 +40,7 @@ class Game {
   constructor() {
     this.canvas = document.getElementById('gl');
     this.engine = new Engine(this.canvas);
-    this.physics = new Physics();
+    this.physics = new Physics(this);
     this.audio = new AudioEngine();
     this.save = new SaveSystem();
     this.state = 'boot';
@@ -430,7 +430,11 @@ class Game {
     }
 
     const playing = this.state === 'playing';
-    if (this.touchUI) this.touchUI.setVisible(playing && !this.ui.anyModalOpen());
+    /* On touch the panels cover the whole screen and carry their own CLOSE
+       control, so the floating buttons stay out of the way. */
+    if (this.touchUI) {
+      this.touchUI.setVisible(playing && !(this.isTouch && this.ui.anyModalOpen()));
+    }
     if (playing) {
       const modalOpen = this.ui.anyModalOpen();
       this.interaction.enabled = !modalOpen;

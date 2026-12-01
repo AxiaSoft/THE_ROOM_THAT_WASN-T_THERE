@@ -1,5 +1,6 @@
-import { chromium } from 'playwright';
-const b = await chromium.launch({ args: ['--no-sandbox','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-gpu-sandbox'] });
+import { chromium, devices } from 'playwright';
+import { URL as TEST_URL, launch, waitForMenu } from './env.mjs';
+const b = await launch();
 const p = await b.newPage({ viewport: { width: 800, height: 500 } });
 await p.addInitScript(() => {
   const orig = HTMLCanvasElement.prototype.getContext;
@@ -8,7 +9,7 @@ await p.addInitScript(() => {
     return orig.call(this, type, ...rest);
   };
 });
-await p.goto('http://127.0.0.1:8080/');
+await p.goto(TEST_URL);
 await p.waitForTimeout(2500);
 const r = await p.evaluate(() => ({
   fatal: !document.getElementById('fatal').classList.contains('hidden'),
