@@ -727,7 +727,17 @@ export function drawers(kit, x, y, z, w = 0.7, h = 0.9, d = 0.45, yaw = 0) {
   return g;
 }
 
-export function pictureFrame(kit, x, y, z, yaw = 0, photoKind = 0, size = 0.5, frameMat = 'woodDark') {
+/**
+ * A framed photograph.
+ *
+ * `yaw` is the direction the picture faces: 0 looks toward +z, -PI/2 toward +x,
+ * PI toward -z. Positions are given for the *surface* the frame hangs on; the
+ * frame is nudged out along its normal by `mount` so it sits proud of the wall
+ * instead of being buried in it. One in the old code was left 6 cm into the air
+ * off a hallway wall and another was sunk inside a wall, which is exactly the
+ * "some of them are missing, some are floating" the player reported.
+ */
+export function pictureFrame(kit, x, y, z, yaw = 0, photoKind = 0, size = 0.5, frameMat = 'woodDark', mount = 0.02) {
   const g = new THREE.Group();
   const fr = new THREE.Mesh(new THREE.BoxGeometry(size + 0.08, size * 0.78 + 0.08, 0.035), getMaterial(frameMat, kit.aniso));
   g.add(fr);
@@ -737,7 +747,9 @@ export function pictureFrame(kit, x, y, z, yaw = 0, photoKind = 0, size = 0.5, f
     new THREE.MeshStandardMaterial({ map: tex, roughness: 0.65 })
   );
   img.position.z = 0.021; g.add(img);
-  g.position.set(x, y, z); g.rotation.y = yaw;
+  // stand off the surface along the facing normal, so the frame is never buried
+  g.position.set(x + Math.sin(yaw) * mount, y, z + Math.cos(yaw) * mount);
+  g.rotation.y = yaw;
   g.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
   kit.root.add(g);
   return g;
