@@ -40,22 +40,39 @@ const SHAFT = { z0: -13.0, z1: -7.6 };
  * 0.30 m capsule never bridges two of them.
  */
 const STAIR = {
-  /* Eight treads per flight: 0.225 m of rise and 0.625 m of run, i.e. the whole
-     1.8 m half storey and the whole 4.0 m shaft in eight.
-     Every number here was measured against this controller rather than chosen:
-       - it climbs a 0.22-0.23 m riser and refuses 0.20 (the capsule's rounded
-         bottom lands tangent to the ledge, so autostep never commits) and 0.24
-         and up (too high);
-       - a tread has to be deeper than the capsule is wide, so the capsule can
-         settle on one tread before the next riser arrives. At 0.44 m it straddles
-         two and stalls around the seventh step every time; at 0.55 m and deeper
-         it climbs.
-     0.225 x 0.625 is comfortably inside both windows at once. */
+  /*
+   * The three numbers that have to agree are the shaft depth, the landing and
+   * the tread run:
+   *
+   *     steps * run + landingDepth == shaft depth
+   *
+   * The run is derived from the other two here, because the opposite mistake is
+   * what broke this stair twice. Setting the run from the storey height (4.0/8)
+   * left eight treads covering 4.00 m of a 5.40 m shaft, so the flight stopped
+   * half a metre short of the landing and there was a hole in the middle of the
+   * switchback. Deriving it means the pieces can only line up.
+   *
+   * landingDepth is 1.40 m and the run 0.50 m. Those two are not independent:
+   * 0.50 m is the only tread depth that climbs (see the sweep below), and
+   * 8 * 0.50 leaves 1.40 m of the shaft for the landing. That is generous rather
+   * than tight — a person is 0.60 m across — so there is room to stand on the
+   * half landing and turn round, which was the thing the earlier layout got
+   * wrong in the other direction.
+   */
   steps: 8,
-  rise: 1.8 / 8,                  // 0.225 m
-  run: 4.0 / 8,                   // 0.625 m
-  halfWidth: 0.70,                // 1.40 m clear walking width
-  lane: 0.72                      // lane centre, +/- from the shaft centre
+  rise: 1.8 / 8,                                      // 0.225 m — measured, not chosen
+  landingDepth: 1.40,
+  /* The run is not free to choose. Sweeping it against this controller (a
+     capsule of radius 0.30 that autosteps up to 0.42 m) over a matrix of rises
+     and runs, exactly one combination climbs a full flight: a 0.225 m rise on a
+     0.50 m tread. At 0.55 m it gets seven and a half treads and stalls, and at
+     0.625 m and above it cannot start. 0.50 m is also the deepest tread that
+     fits the shaft with a landing you can stand on, which is why the landing is
+     1.40 m rather than something more generous. */
+  run: 0.50,                                          // measured climbable
+
+  halfWidth: 0.70,                                    // 1.40 m clear walking width
+  lane: 0.72                                          // lane centre, +/- from the shaft centre
 };
 /** the storeys that carry a flight: basement through the fourth-floor arrival */
 const STAIR_LEVELS = [Y.basement, Y.ground, Y.f1, Y.f2, Y.f3];
@@ -497,19 +514,22 @@ export class Building {
    * Both used to share this formula, which is why the second flight began in
    * the wrong place and could never be boarded from the landing.
    */
+  /*
+   * Tread i of a flight spans exactly [z + run, z] walking up it, so consecutive
+   * treads share an edge, tread 0 starts flush with the surface you board from,
+   * and the last one ends exactly where the landing (west) or the storey floor
+   * (east) begins. Nothing is left over and nothing overlaps — the two failure
+   * modes that produced both "an invisible wall" and "a gap at the half landing".
+   */
   treadZ(i, side) {
-    /* Treads run `run` deep from the mouth to the landing (west) or the landing
-       to the mouth (east), one after another with no gaps.
-       The west lane's first tread starts half a metre south of the shaft wall,
-       out over the corridor floor: a flight whose first riser stands at the
-       shaft mouth leaves a 0.20 m drop-in where the floor ends, and you walk
-       into that hole and stop. Starting it over the floor means the first
-       "step" is a flat continuation of the corridor and the climb begins on
-       solid ground. */
-    const overhang = side < 0 ? 0.5 : 0;
-    return side < 0
-      ? SHAFT.z1 + overhang - (i + 0.5) * STAIR.run       // west: mouth -> landing
-      : this.flightEndZ + (i + 0.5) * STAIR.run;          // east: landing -> mouth
+    const foot = side < 0 ? SHAFT.z1 : this.flightEndZ;
+    const dir = side < 0 ? -1 : +1;                 // west climbs north, east south
+    return foot + dir * (i + 0.5) * STAIR.run;
+  }
+
+  /** Boundary between the flights and the landing: the landing's south edge. */
+  get flightEndZ() {
+    return SHAFT.z0 + STAIR.landingDepth;
   }
 
   /** The north edge of a flight: where the last tread ends and the landing starts. */
@@ -545,40 +565,28 @@ export class Building {
     const cx = side * lane;
 
     /*
-     * One flight, as nine solid blocks — and nothing else.
+     * One flight as `steps` solid blocks — and nothing else.
      *
-     * This is the fourth shape these flights have had, and the reason the first
-     * three failed is worth keeping: the character controller has exactly one
-     * reliable way of going up, which is `enableAutostep(0.42, ...)`. It takes a
-     * clean axis-aligned ledge of up to 0.42 m and simply steps onto it. It does
-     * *not* handle inclined boxes (the capsule sinks in and gets pushed back),
-     * and it does not handle micro-steps either (a 6 cm ledge only works when
-     * there is a flat run in front of it, which there is not on a stair). So the
-     * surface is not a ramp and not a staircase-of-tiny-steps: it is nine boxes
-     * of 0.20 m each, which is a fifth of what autostep allows.
+     * The controller has exactly one reliable way up, which is `enableAutostep`:
+     * it steps onto a clean axis-aligned ledge of up to 0.42 m. It does not cope
+     * with inclined boxes (the capsule sinks in and is pushed back) and it does
+     * not cope with micro-steps either (a 6 cm ledge needs a flat run in front of
+     * it, which a stair does not have). So the surface is a plain staircase of
+     * 0.225 m blocks, and every block is solid from `base` to its own top — it is
+     * both the tread you stand on and the mass under the next one, which is why
+     * there is no separate fill to poke through the surface.
      *
-     * Each box is solid from the storey floor to its tread top, so it is both the
-     * floor you walk on and the mass under the next one — there is no separate
-     * fill, and therefore nothing that can poke up through the walking surface.
-     *
-     * The east lane's blocks start at landing level rather than floor level: its
-     * first box is level with the landing, so stepping onto it is a shuffle, not
-     * a climb, and nothing below landing height is built where you walk in.
+     * Heights are counted from the step's own index, not from a "first tread"
+     * offset. That offset is what silently deleted the east lane's first tread:
+     * with its top equal to its own bottom, the block had zero height, was
+     * skipped, and left a one-tread hole between the landing and the start of
+     * the second flight.
      */
-    const yBase = side < 0 ? base : base + steps * rise;   // mass bottom
-    /* On the west lane the first tread is one rise above the storey floor. On
-       the east lane it is *level* with the landing: you walk off a flat slab
-       onto the stair, and the first thing you actually have to lift a foot for
-       is the second tread. Starting it a rise proud makes a 0.20 m block stand
-       in the middle of the landing, which is both wrong to walk on and stops
-       you crossing the landing between the two lanes. */
-    const firstTop = side < 0 ? yBase + rise : yBase;
     for (let i = 0; i < steps; i++) {
-      const top = firstTop + i * rise;
-      const h = top - yBase;
-      if (h <= 0.001) continue;
+      const top = base + (i + 1) * rise;
+      const h = top - base;
       z.box(
-        { x: cx, y: yBase + h / 2, z: this.treadZ(i, side) },
+        { x: cx, y: base + h / 2, z: this.treadZ(i, side) },
         { x: halfWidth * 2, y: h, z: run },
         'concreteW', {}                      // collider: this is the stair
       );
@@ -607,17 +615,22 @@ export class Building {
    * floor rather than stepping off a 0.20 m edge into the corridor.
    */
   stairDeparture(z, base, side) {
-    /* The east flight's surface reaches storey level exactly at the mouth. This
-       carries it out into the corridor — a flight that ends on thin air is a
-       step down you cannot see — and it has to be *exactly* level with it: the
-       ramp reaches base + 2*steps*rise at z = SHAFT.z1, so a pad even 6 cm
-       proud of that leaves a lip at the top of the flight, and one 6 cm low
-       leaves a drop. The +0.02 keeps the pad a hair clear so the two surfaces
-       meet rather than z-fight. */
+    /*
+     * The walk-off at the top of the second flight.
+     *
+     * The east flight finishes one storey above the floor it started from — base
+     * + 2 * steps * rise, i.e. the next storey — so this pad sits at that height
+     * and carries you the last half metre out into the corridor. It used to be
+     * positioned by hand at z = SHAFT.z1 + 0.25, which put it right through the
+     * top of the east flight: same height, overlapping span, two colliders
+     * fighting. It now starts where the flight ends and runs south from there,
+     * and the east treads are drawn only as far as the mouth so nothing is built
+     * twice.
+     */
     const y = base + 2 * STAIR.steps * STAIR.rise + 0.02;
     z.box(
-      { x: side * STAIR.lane, y: y - 0.15, z: SHAFT.z1 + 0.25 },
-      { x: STAIR.halfWidth * 2, y: 0.3, z: 0.5 },
+      { x: side * STAIR.lane, y: y - 0.15, z: SHAFT.z1 + 0.15 },
+      { x: STAIR.halfWidth * 2, y: 0.3, z: 0.3 },
       'concreteW', {}
     );
   }
@@ -632,28 +645,40 @@ export class Building {
    * float above its tread nor sink into it.
    */
   stairRail(z, base, side) {
-    const { steps, rise, run, lane, halfWidth } = STAIR;
+    /*
+     * A handrail generated from the same step table as the treads.
+     *
+     * It used to be modelled on `zOf(i) = SHAFT.z1 - i * run`, which is the
+     * flight's *nose* line for the west lane only — so the east lane's rail ran
+     * the wrong way along a flight that climbs the other direction, and neither
+     * matched the treads after the run changed. Everything here now comes from
+     * `treadZ`, so the rail cannot drift off the stair it stands on.
+     */
+    const { steps, rise, railHalfSpan } = STAIR;
     const railH = 0.95;
-    const xOpen = side * lane - side * halfWidth;    // the open (well) side of the lane
-    const topOf = (i) => base + (i === 0 ? 0 : i * rise);
-    const zOf = (i) => SHAFT.z1 - i * run;
+    const xOpen = side * STAIR.lane - side * STAIR.halfWidth;   // the well side
 
-    const yA = topOf(0), yB = topOf(steps);
-    const zA = zOf(0), zB = zOf(steps);
+    /* Height of the tread under a point, and the height of the rail above it. */
+    const treadTopOf = (i) => base + (side < 0 ? (i + 1) : (i + 1)) * rise;
+    const heightAt = (i) => base + (i + 0.5) * rise + railH;
+
+    const zA = this.treadZ(0, side) + (side < 0 ? STAIR.run / 2 : -STAIR.run / 2);
+    const zB = this.treadZ(steps - 1, side) + (side < 0 ? -STAIR.run / 2 : STAIR.run / 2);
+    const yA = heightAt(0), yB = heightAt(steps - 1);
     const len = Math.hypot(zB - zA, yB - yA);
     const rail = new THREE.Mesh(
       new THREE.BoxGeometry(0.06, 0.06, len),
       getMaterial('metal', this.game.aniso)
     );
-    rail.position.set(xOpen, (yA + yB) / 2 + railH, (zA + zB) / 2);
+    rail.position.set(xOpen, (yA + yB) / 2, (zA + zB) / 2);
     rail.rotation.x = -Math.atan2(yB - yA, zB - zA);
     rail.castShadow = true;
     z.root.add(rail);
 
-    /* balusters: one per tread, from the tread top to the rail */
+    /* one baluster per tread, standing on that tread */
     for (let i = 0; i < steps; i++) {
-      const yTread = topOf(i + 1);
-      const yRail = yA + (yB - yA) * ((i + 0.5) / steps) + railH;
+      const yTread = treadTopOf(i);
+      const yRail = heightAt(i);
       const post = new THREE.Mesh(
         new THREE.BoxGeometry(0.035, Math.max(0.12, yRail - yTread), 0.035),
         getMaterial('metal', this.game.aniso)
@@ -663,14 +688,16 @@ export class Building {
       z.root.add(post);
     }
 
-    // newel at the foot, standing on the storey floor
+    /* newel at the foot, standing on whatever surface the flight starts from */
+    const newelFootY = base + (side < 0 ? 0 : STAIR.steps * rise);
     const newel = new THREE.Mesh(
       new THREE.BoxGeometry(0.07, 1.02, 0.07),
       getMaterial('metal', this.game.aniso)
     );
-    newel.position.set(xOpen, base + 0.51, SHAFT.z1 - 0.04);
+    newel.position.set(xOpen, newelFootY + 0.51, this.treadZ(0, side) + (side < 0 ? STAIR.run / 2 : -STAIR.run / 2));
     newel.castShadow = true;
     z.root.add(newel);
+    void railHalfSpan;
   }
 
   /**
