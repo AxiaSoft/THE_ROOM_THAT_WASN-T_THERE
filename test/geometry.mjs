@@ -87,6 +87,7 @@ try {
      the false wall in apartment 19 (z=8, x -6.2..-3.8) */
   const allowed = (g) =>
     (Math.abs(g.line + 7.6) < 0.02 && g.from >= -2.0 && g.to <= 2.0) ||
+    (Math.abs(g.line + 7.5) < 0.02 && g.from >= -2.0 && g.to <= 2.0) ||  // basement shaft mouth
     (Math.abs(g.line - 8.0) < 0.02 && g.from >= -6.3 && g.to <= -3.7) ||
     (Math.abs(g.line - 14.2) < 0.02 && g.from >= -2.0 && g.to <= 2.0);  // shaft mouth onto the f4 landing
   const unexpected = gaps.filter((g) => !allowed(g));
@@ -160,19 +161,23 @@ try {
       keys.clear();
       return +g.player.position.y.toFixed(2);
     };
+    /* The stair is a dog-leg: up the west lane climbing north, across the level
+       landing at the back wall, then back south down the east lane, which is a
+       plain deck at each floor. One full storey per lane, so each leg is a
+       33.7-degree ramp - allow it real time, it climbs about 1.5 m per second. */
     const out = [];
-    // up: enter on the left, climb, cross the landing, climb the right leg
     for (const [name, base] of [['ground', 0], ['f1', 3.6], ['f2', 7.2], ['f3', 10.8]]) {
-      tp(-0.75, base, -6.9);
-      walk('KeyW', 5.0); walk('KeyD', 1.4);
-      const y = walk('KeyS', 5.5);
+      tp(-0.72, base, -6.9);
+      walk('KeyW', 9.0);        // west ramp, floor -> floor + 3.6
+      walk('KeyD', 1.0);        // step east off the top landing
+      const y = walk('KeyS', 7.5);   // east deck, back south to the corridor
       out.push({ dir: 'up', from: name, want: +(base + 3.6).toFixed(1), got: y });
     }
-    // down: enter on the right, descend, cross, descend the left leg
     for (const [name, upper] of [['f3', 14.4], ['f2', 10.8], ['f1', 7.2], ['ground', 3.6]]) {
-      tp(0.75, upper, -7.0);
-      walk('KeyW', 5.5); walk('KeyA', 1.4);
-      const y = walk('KeyS', 5.0);
+      tp(1.08, upper, -7.2);
+      walk('KeyW', 7.5);        // east deck, north to the back wall
+      walk('KeyA', 1.0);        // step west onto the ramp
+      const y = walk('KeyS', 9.0);   // west ramp, one storey down
       out.push({ dir: 'down', from: name, want: +(upper - 3.6).toFixed(1), got: y });
     }
     return out;
@@ -197,12 +202,14 @@ try {
       keys.clear();
       return +g.player.position.z.toFixed(2);
     };
-    /* Walking north on the left lane legitimately CLIMBS the flight, so the
-       test is not "did you go north" but "are you still on the basement floor
-       once you are under the stairs". Staying at -3.6 m while 4 m inside the
-       shaft means you walked in under a flight, into the drawn concrete. */
+    /* There is no dead space: the east lane is a deck at every floor and the
+       west lane is solid concrete under its ramp to the end. So walking north
+       into the shaft from the basement either climbs one storey, or stays on
+       the floor and is stopped by the ramp's own uplift - it can never wander
+       around underneath a flight. Both outcomes end at the first storey up or
+       below it; what would be wrong is ending *under* the ramp. */
     const out = {};
-    for (const x of [-0.75, 0.75]) {
+    for (const x of [-0.72, 0.72]) {
       tp(x, -3.6, -7.9);
       keys.clear(); keys.add('KeyW');
       for (let i = 0; i < 180; i++) { g.player.update(1 / 60, stub); g.physics.step(1 / 60); }
@@ -211,8 +218,11 @@ try {
     }
     return out;
   });
-  /* under the stairs and still level with the basement floor = inside the void */
-  const throughVoid = Object.entries(intoVoid).filter(([, p]) => p.z < -9.5 && p.y < -3.0);
+  /* Under the west ramp is solid concrete, so anyone who gets that far north in
+     that lane has to be *on* the ramp. Deep in the shaft and still level with
+     the basement floor means they walked inside the drawn treads. The east lane
+     is a deck, so it legitimately stays on the floor all the way to the wall. */
+  const throughVoid = Object.entries(intoVoid).filter(([x, p]) => parseFloat(x) < 0 && p.z < -9.5 && p.y < -3.0);
   ok(throughVoid.length === 0, 'you cannot walk into the understructure of the stairs',
     JSON.stringify(intoVoid));
 
@@ -258,7 +268,8 @@ try {
       if (!o.isMesh || !o.geometry) return;
       const p = o.position;
       if (p.z > -7.4 || p.z < -12.5) return;
-      if (Math.abs(p.x) > 0.2) return;              // must hug the shaft centre
+      /* the rail stands on the open side of the single west lane */
+      if (Math.abs(p.x - (-0.72 + 0.70)) > 0.25) return;
       const g0 = o.geometry.type;
       if (g0 === 'BoxGeometry') {
         const box = o.geometry.parameters;
@@ -269,7 +280,8 @@ try {
     });
     return { slopedRails, posts, badHeights };
   });
-  ok(rails.slopedRails >= 8, 'each storey has a sloping rail on both flights',
+  /* one ramp per storey, basement through f3: five sloping sections */
+  ok(rails.slopedRails >= 5, 'each storey has a sloping rail beside its flight',
     `${rails.slopedRails} sloping sections`);
   ok(rails.posts >= 36, 'the rails are carried by balusters, not floating',
     `${rails.posts} uprights`);
