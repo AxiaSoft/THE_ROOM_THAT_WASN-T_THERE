@@ -184,6 +184,38 @@ try {
       ? stuck.map((s) => `${s.dir} from ${s.from}: wanted ${s.want}, stopped at ${s.got}`).join(' | ')
       : `${routes.length} traversals, ground through floor 4`);
 
+  /* You must not be able to walk into the dead space under the flights: the
+     step blocks are drawn solid and there is nothing there but concrete. */
+  const intoVoid = await page.evaluate(() => {
+    const g = window.__game;
+    const keys = new Set();
+    const stub = { consumeMouse: () => ({ dx: 0, dy: 0 }), isDown: (c) => keys.has(c), pressed: () => false };
+    const tp = (x, y, z) => { g.player.setPosition({ x, y, z }, 0); g.player.velocity?.set(0, 0, 0); g.player.vy = 0; };
+    const walk = (key, sec) => {
+      keys.clear(); keys.add(key);
+      for (let i = 0; i < Math.round(sec * 60); i++) { g.player.update(1 / 60, stub); g.physics.step(1 / 60); }
+      keys.clear();
+      return +g.player.position.z.toFixed(2);
+    };
+    /* Walking north on the left lane legitimately CLIMBS the flight, so the
+       test is not "did you go north" but "are you still on the basement floor
+       once you are under the stairs". Staying at -3.6 m while 4 m inside the
+       shaft means you walked in under a flight, into the drawn concrete. */
+    const out = {};
+    for (const x of [-0.75, 0.75]) {
+      tp(x, -3.6, -7.9);
+      keys.clear(); keys.add('KeyW');
+      for (let i = 0; i < 180; i++) { g.player.update(1 / 60, stub); g.physics.step(1 / 60); }
+      keys.clear();
+      out[x] = { y: +g.player.position.y.toFixed(2), z: +g.player.position.z.toFixed(2) };
+    }
+    return out;
+  });
+  /* under the stairs and still level with the basement floor = inside the void */
+  const throughVoid = Object.entries(intoVoid).filter(([, p]) => p.z < -9.5 && p.y < -3.0);
+  ok(throughVoid.length === 0, 'you cannot walk into the understructure of the stairs',
+    JSON.stringify(intoVoid));
+
   /* ================================================================== */
   /* 4. stairwell lamps are mounted, not lying on the floor             */
   /* ================================================================== */

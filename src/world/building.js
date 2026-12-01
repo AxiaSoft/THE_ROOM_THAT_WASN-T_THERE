@@ -496,6 +496,34 @@ export class Building {
     // (zLow < zHigh; heights given at those two z positions)
     z.slopeCollider(-0.75, -10.8, -7.6, base + 1.8, base + 0.2, 1.4);
     z.slopeCollider(0.75, -11.2, -7.6, base + 2.0, base + 3.6, 1.4);
+
+    /* Seal the dead space under the flights.
+       The ramps only exist near the treads, so the whole underside of a flight
+       is open: from the basement floor you could walk north into the solid
+       understructure and end up standing inside concrete. Stepping fill up the
+       ramp line does not work — it creates a lip the character controller cannot
+       autostep over and the flight stops being climbable. This is a plain
+       curtain across the mouth of each leg instead, well below the tread line,
+       so it closes the understructure from the side you can approach without
+       ever touching the walking surface. */
+    /* Only the first storey needs it: the approach from the basement floor is
+       the one place you can walk in under a flight. Everywhere else you arrive
+       on a landing, and the stub walls already stop you. */
+    if (base === Y.basement) {
+      // curtain across the mouth of the left leg
+      z.physics.addBox(
+        { x: -0.75, y: base + 0.45, z: -11.05 },
+        { x: 0.70, y: 0.45, z: 0.28 }
+      );
+      /* and a low plinth under the start of the RIGHT leg: the ramp there is
+         2.0–2.6 m above the floor, so anything up to 1.3 m leaves clear head
+         room over the part you actually walk on, while closing the space you
+         would otherwise wander into. */
+      z.physics.addBox(
+        { x: 0.75, y: base + 0.65, z: -8.75 },
+        { x: 0.70, y: 0.65, z: 0.85 }
+      );
+    }
     // right leg (ascending back toward +z)
     for (let i = 0; i < steps; i++) {
       const top = base + 1.8 + (i + 1) * rise;
@@ -747,7 +775,10 @@ export class Building {
     });
 
     // bathroom
-    P.toilet(z, 1.95, y, -7.0, Math.PI);
+    /* The basin/toilet group sat at z = -7.0 with the north wall face at
+       z = -7.31, so half the cistern was inside the wall and the bowl stuck out
+       into the doorway. Pulled clear of both. */
+    P.toilet(z, 1.95, y, -6.75, Math.PI);
     P.sink(z, 3.3, y, -6.9, Math.PI);
     P.mirrorPanel(z, 3.3, y + 1.6, -7.36, 0.5, 0.7, 0);
     z.lamp({ x: 2.7, y: y + 2.6, z: -6.6, color: 0xd8e6ff, intensity: 12, distance: 7, flicker: 0.9 });
@@ -1055,7 +1086,11 @@ export class Building {
     z.ceilingSlab(-2.0, -1.5, 13.0, 12.0, y + ROOM_H, 'concrete');
     z.wall({ x: -8.5, z: 4.5 }, { x: -8.5, z: -7.5 }, y, ROOM_H, 'concrete', [], 0.25);
     // north wall: open where the stairwell comes down (x -1.5..1.5)
-    z.wall({ x: -8.5, z: -7.5 }, { x: 4.5, z: -7.5 }, y, ROOM_H, 'concrete', [{ at: 7.0, w: 3.0, bottom: 0, top: 2.6 }], 0.25);
+    /* The opening has to line up with the shaft, whose centre is x = 0. `at` is
+       measured from x = -8.5, so that is 8.5 — it said 7.0, which put the
+       three-metre hole centred on x = -1.5 and left the stairs off-centre in the
+       doorway, about a metre of masonry in the way on the walk out. */
+    z.wall({ x: -8.5, z: -7.5 }, { x: 4.5, z: -7.5 }, y, ROOM_H, 'concrete', [{ at: 8.5, w: 3.0, bottom: 0, top: 2.6 }], 0.25);
     z.wall({ x: 4.5, z: -7.5 }, { x: 4.5, z: 4.5 }, y, ROOM_H, 'concrete', [], 0.25);
     z.wall({ x: -8.5, z: 4.5 }, { x: 4.5, z: 4.5 }, y, ROOM_H, 'concrete', [], 0.25);
 
@@ -1096,7 +1131,10 @@ export class Building {
     P.cardboardBoxes(z, -3.0, y, -4.0, 4, 3);
     P.cardboardBoxes(z, -1.0, y, -6.4, 3, 11);
     P.shelf(z, -8.2, y, -5.6, 1.6, 1.9, 0.4, Math.PI / 2, 'rust');
-    P.shelf(z, 1.4, y, -6.8, 1.4, 1.6, 0.38, 0, 'rust');
+    /* This shelf stood squarely in the doorway at the foot of the stairs — the
+       only way in and out of the basement — so it read as a block you had to
+       squeeze past. Moved against the east wall beside the fuse box. */
+    P.shelf(z, 4.2, y, -6.6, 1.4, 1.6, 0.38, 0, 'rust');
 
     // fuse box — mounted on the east wall at eye height, door hinged open
     this.fuseBox = P.fuseBox(z, { x: 4.32, y: y + 1.12, z: -1.2 }, -Math.PI / 2);
