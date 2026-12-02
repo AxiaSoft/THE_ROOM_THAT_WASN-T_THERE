@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { BuildKit } from './buildKit.js';
 import * as P from './props.js';
-import { getMaterial, photoTexture } from './materials.js';
+import { getMaterial, photoTexture, textureMetres } from './materials.js';
 
 export const Y = {
   basement: -3.6,
@@ -175,7 +175,7 @@ export class Building {
     const y = -0.15;
 
     // pavement + road
-    z.box({ x: 0, y: y - 0.15, z: 17 }, { x: 30, y: 0.3, z: 16 }, 'concrete', { uvScale: 3 });
+    z.box({ x: 0, y: y - 0.15, z: 17 }, { x: 30, y: 0.3, z: 16 }, 'concrete', {});   // tiling is the material's job now
     z.box({ x: 0, y: -0.35, z: 27 }, { x: 30, y: 0.2, z: 8 }, 'black', { collider: false });
 
     // facade around the entrance
@@ -1064,7 +1064,11 @@ export class Building {
     // a slightly misaligned patch of wall inside the child's bedroom
     const y0 = y, h = ROOM_H;
     const mat = getMaterial('wallpaper', this.game.aniso);
-    const panel = new THREE.Mesh(new THREE.BoxGeometry(2.4, h, 0.1), mat.clone());
+    const panelGeo = new THREE.BoxGeometry(2.4, h, 0.1);
+    /* individual mesh, so it needs the world-sized UVs applied by hand or it
+       shows one wallpaper tile stretched over 2.4 m of wall */
+    BuildKit.sizeBoxUVs(panelGeo, { x: 2.4, y: h, z: 0.1 }, textureMetres('wallpaper'));
+    const panel = new THREE.Mesh(panelGeo, mat.clone());
     panel.position.set(-5.0, y0 + h / 2, 7.86);
     panel.castShadow = true; panel.receiveShadow = true;
     z.root.add(panel);
