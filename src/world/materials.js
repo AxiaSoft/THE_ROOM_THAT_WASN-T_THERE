@@ -259,24 +259,32 @@ export function photoTexture(kind = 0) {
 /* ---------------- public API ---------------- */
 
 const defs = {
-  woodFloor:  { make: () => woodFloorCanvas(512), repeat: [3, 3], rough: 0.72, metal: 0.0 },
-  woodFloorV: { make: () => woodFloorCanvas(512), repeat: [1, 1], rough: 0.72, metal: 0.0 },
-  wallpaper:  { make: () => wallpaperCanvas(512, [96, 84, 70]), repeat: [2.2, 1.2], rough: 0.94 },
-  wallpaperG: { make: () => wallpaperCanvas(512, [70, 78, 64]), repeat: [2.2, 1.2], rough: 0.95 },
-  wallpaperR: { make: () => wallpaperCanvas(512, [86, 60, 55]), repeat: [2.2, 1.2], rough: 0.95 },
-  plaster:    { make: () => plasterCanvas(512, [78, 75, 69]), repeat: [2, 2], rough: 0.96 },
-  plasterW:   { make: () => plasterCanvas(512, [108, 103, 93]), repeat: [2, 2], rough: 0.95 },
-  ceiling:    { make: () => plasterCanvas(512, [64, 62, 58]), repeat: [3, 3], rough: 0.98 },
-  concrete:   { make: () => concreteCanvas(512), repeat: [3, 3], rough: 0.92 },
-  concreteW:  { make: () => concreteCanvas(512), repeat: [1, 1], rough: 0.95 },
-  tile:       { make: () => tileCanvas(256), repeat: [4, 4], rough: 0.35, metal: 0.02 },
-  tileSmall:  { make: () => tileCanvas(256, '#7d7f79', '#5f615c'), repeat: [8, 8], rough: 0.3 },
-  door:       { make: () => doorCanvas(256, [58, 42, 30]), repeat: [1, 1], rough: 0.68 },
-  doorPale:   { make: () => doorCanvas(256, [86, 78, 62]), repeat: [1, 1], rough: 0.7 },
-  door19:     { make: () => doorCanvas(256, [40, 30, 22]), repeat: [1, 1], rough: 0.6 },
-  fabric:     { make: () => fabricCanvas(256, [72, 30, 28]), repeat: [2, 2], rough: 0.95 },
-  fabricG:    { make: () => fabricCanvas(256, [36, 48, 40]), repeat: [2, 2], rough: 0.95 },
-  rust:       { make: () => rustCanvas(256), repeat: [1, 1], rough: 0.8, metal: 0.35 },
+  /* `metres` is how many world metres one tile of this texture should cover.
+     buildKit scales each box face's UVs by its real size, so tiling is now a
+     property of the material rather than of the box. `repeat` is left at 1:1
+     because the UVs already carry the tiling, and keeping it in one place means
+     a 0.4 m tread and a 5.4 m landing grid line up instead of beating against
+     each other. */
+  woodFloor:  { make: () => woodFloorCanvas(512), metres: 2.4, repeat: [1, 1], rough: 0.72, metal: 0.0 },
+  woodFloorV: { make: () => woodFloorCanvas(512), metres: 2.4, repeat: [1, 1], rough: 0.72, metal: 0.0 },
+  wallpaper:  { make: () => wallpaperCanvas(512, [96, 84, 70]), metres: 1.6, repeat: [1, 1], rough: 0.94 },
+  wallpaperG: { make: () => wallpaperCanvas(512, [70, 78, 64]), metres: 1.6, repeat: [1, 1], rough: 0.95 },
+  wallpaperR: { make: () => wallpaperCanvas(512, [86, 60, 55]), metres: 1.6, repeat: [1, 1], rough: 0.95 },
+  plaster:    { make: () => plasterCanvas(512, [78, 75, 69]), metres: 1.5, repeat: [1, 1], rough: 0.96 },
+  plasterW:   { make: () => plasterCanvas(512, [108, 103, 93]), metres: 1.5, repeat: [1, 1], rough: 0.95 },
+  ceiling:    { make: () => plasterCanvas(512, [64, 62, 58]), metres: 1.8, repeat: [1, 1], rough: 0.98 },
+  concrete:   { make: () => concreteCanvas(512), metres: 2.0, repeat: [1, 1], rough: 0.92 },
+  /* the stairwell's concrete: one 512 px tile per 1.1 m, so the aggregate is
+     legible underfoot and the treads and landing share the same grain */
+  concreteW:  { make: () => concreteCanvas(512), metres: 1.1, repeat: [1, 1], rough: 0.95 },
+  tile:       { make: () => tileCanvas(256), metres: 1.2, repeat: [1, 1], rough: 0.35, metal: 0.02 },
+  tileSmall:  { make: () => tileCanvas(256, '#7d7f79', '#5f615c'), metres: 1.0, repeat: [1, 1], rough: 0.3 },
+  door:       { make: () => doorCanvas(256, [58, 42, 30]), metres: 1.0, repeat: [1, 1], rough: 0.68 },
+  doorPale:   { make: () => doorCanvas(256, [86, 78, 62]), metres: 1.0, repeat: [1, 1], rough: 0.7 },
+  door19:     { make: () => doorCanvas(256, [40, 30, 22]), metres: 1.0, repeat: [1, 1], rough: 0.6 },
+  fabric:     { make: () => fabricCanvas(256, [72, 30, 28]), metres: 0.8, repeat: [1, 1], rough: 0.95 },
+  fabricG:    { make: () => fabricCanvas(256, [36, 48, 40]), metres: 0.8, repeat: [1, 1], rough: 0.95 },
+  rust:       { make: () => rustCanvas(256), metres: 0.9, repeat: [1, 1], rough: 0.8, metal: 0.35 },
   metal:      { make: null, color: 0x3a3d40, rough: 0.42, metal: 0.8 },
   darkMetal:  { make: null, color: 0x1d1f21, rough: 0.5, metal: 0.7 },
   brass:      { make: null, color: 0x8a6a2a, rough: 0.35, metal: 0.9 },
@@ -284,9 +292,19 @@ const defs = {
   paperMat:   { make: null, color: 0xb8ac90, rough: 0.95 },
   glass:      { make: null, color: 0x9fb4b8, rough: 0.08, metal: 0.1, transparent: true, opacity: 0.28 },
   mirror:     { make: null, color: 0x8a949a, rough: 0.05, metal: 1.0 },
-  wood:       { make: () => doorCanvas(256, [46, 32, 22]), repeat: [1, 1], rough: 0.62 },
-  woodDark:   { make: () => doorCanvas(256, [30, 21, 14]), repeat: [1, 1], rough: 0.58 }
+  wood:       { make: () => doorCanvas(256, [46, 32, 22]), metres: 1.0, repeat: [1, 1], rough: 0.62 },
+  woodDark:   { make: () => doorCanvas(256, [30, 21, 14]), metres: 1.0, repeat: [1, 1], rough: 0.58 }
 };
+
+/**
+ * How many world metres one tile of `name` covers. buildKit uses this to size a
+ * face's UVs, so every surface of that material has the same texel density no
+ * matter how big the box is.
+ */
+export function textureMetres(name) {
+  const d = defs[name];
+  return d?.metres ?? 1.5;
+}
 
 export function getMaterial(name, anisotropy = 4) {
   const key = name + ':' + anisotropy;

@@ -318,6 +318,54 @@ try {
     'the bricked-up opening does not stand in the stair lane',
     ghostPanels.length ? JSON.stringify(ghostPanels) : 'flush against the side wall');
 
+  /* Every textured surface must share one texel density per material.
+     A BoxGeometry carries 0..1 UVs on every face, so without world-sized UVs a
+     single texture tile is stretched across whatever the face measures - one
+     tile over a 1.40 x 0.40 m tread and the same tile over a 3.0 x 21.0 m wall.
+     Near the camera that is flat colour with a smear: a dead texture. Measure
+     metres-per-tile on every flat face of the stairwell and check the spread. */
+  const texel = await page.evaluate(() => {
+    const g = window.__game;
+    const zone = g.building.zones.stairs;
+    if (!zone) return [{ error: 'no stairs zone' }];
+    const per = new Map();        // texture uuid -> [metres per tile]
+    zone.root.traverse((o) => {
+      if (!o.isMesh || !o.material?.map) return;
+      const pos = o.geometry?.attributes?.position;
+      const uv = o.geometry?.attributes?.uv;
+      if (!pos || !uv) return;
+      const key = o.material.map.uuid;
+      for (let f = 0; f + 3 < pos.count; f += 4) {
+        const xs = [0, 1, 2, 3].map(k => pos.getX(f + k));
+        const ys = [0, 1, 2, 3].map(k => pos.getY(f + k));
+        const zs = [0, 1, 2, 3].map(k => pos.getZ(f + k));
+        const dx = Math.max(...xs) - Math.min(...xs);
+        const dy = Math.max(...ys) - Math.min(...ys);
+        const dz = Math.max(...zs) - Math.min(...zs);
+        const us = [0, 1, 2, 3].map(k => uv.getX(f + k));
+        const du = Math.max(...us) - Math.min(...us);
+        if (du < 1e-6) continue;
+        let r = null;
+        if (dy < 0.01) r = dx / du;
+        else if (dx < 0.01) r = dz / du;
+        else if (dz < 0.01) r = dx / du;
+        if (r && r > 0.05 && r < 40) {
+          if (!per.has(key)) per.set(key, []);
+          per.get(key).push(+r.toFixed(3));
+        }
+      }
+    });
+    const bad = [];
+    for (const [key, vals] of per) {
+      const lo = Math.min(...vals), hi = Math.max(...vals);
+      if (hi / lo > 1.05) bad.push({ texture: key.slice(0, 8), min: lo, max: hi, faces: vals.length });
+    }
+    return bad;
+  });
+  ok(texel.length === 0,
+    'every stairwell texture has one texel density, so none is stretched',
+    texel.length ? JSON.stringify(texel.slice(0, 3)) : 'metres-per-tile identical on all faces');
+
   /* ================================================================== */
   /* 4. stairwell lamps are mounted, not lying on the floor             */
   /* ================================================================== */

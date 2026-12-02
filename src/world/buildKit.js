@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { getMaterial } from './materials.js';
+import { getMaterial, textureMetres } from './materials.js';
 
 const BOX = new THREE.BoxGeometry(1, 1, 1);
 
@@ -26,17 +26,66 @@ export class BuildKit {
 
   /* -------- raw primitives -------- */
 
-  /** Batched static box. pos = center, size = full extents. */
+  /**
+   * Rescale a BoxGeometry's UVs so the texture tiles in world metres.
+   *
+   * A BoxGeometry carries 0..1 UVs on every face, so a texture would otherwise
+   * be stretched to fit whatever the face measures: one 512 px tile smeared
+   * across a 3.0 x 21.0 m wall while a 1.40 x 0.40 m tread next to it gets the
+   * same single tile. At close range that reads as flat colour with a faint
+   * smear, which is what makes a surface look like a dead texture. Sizing the
+   * UVs to the geometry's real extent gives one texel density for the whole
+   * building, so tread, landing and wall all show the same grain at the same
+   * scale.
+   *
+   * Face order is +x, -x, +y, -y, +z, -z; the U axis runs along z for the x
+   * faces, x for the z faces, and U/V are x/z on the horizontal faces.
+   */
+  static sizeBoxUVs(geo, size, metres) {
+    const uv = geo.attributes && geo.attributes.uv;
+    if (!uv || !metres || metres <= 0) return geo;
+    const SU = [size.z, size.z, size.x, size.x, size.x, size.x];
+    const SV = [size.y, size.y, size.z, size.z, size.z, size.z];
+    for (let i = 0; i < uv.count; i++) {
+      const face = Math.floor(i / 4);
+      uv.setXY(i, (uv.getX(i) * (SU[face] ?? 1)) / metres,
+                  (uv.getY(i) * (SV[face] ?? 1)) / metres);
+    }
+    uv.needsUpdate = true;
+    return geo;
+  }
+
+  /**
+   * Batched static box. pos = center, size = full extents.
+   *
+   * UVs are sized in WORLD METRES, not in "one tile per face".
+   *
+   * A BoxGeometry carries 0..1 UVs on every face, so without this a single
+   * 512 px tile is mapped across whatever the face measures - one tile over a
+   * 1.40 x 0.40 m stair tread and the *same* single tile over a 3.0 x 21.0 m
+   * wall. A texture stretched 21x reads as flat colour with a faint smear,
+   * which is exactly what "dead texture" looks like up close, and it is why the
+   * stairwell - the one place you stand close enough to read a surface - looked
+   * worst.
+   *
+   * The box's per-face UV layout is +x, -x, +y, -y, +z, -z with the U axis
+   * running along z for the x faces, x for the z faces, and U/V = x/z for the
+   * horizontal faces. Scaling each face by its own real dimensions and then by
+   * `textureMetres` (how many metres one tile covers) makes every surface in the
+   * building share one consistent texel density, and makes a 0.4 m tread and a
+   * 5.4 m landing read as the same material at the same scale.
+   */
   box(pos, size, matName, opts = {}) {
     const mat = this.staticMat(matName);
     const geo = BOX.clone();
     geo.scale(size.x, size.y, size.z);
     geo.applyMatrix4(new THREE.Matrix4().makeRotationY(opts.yaw || 0));
     geo.translate(pos.x, pos.y, pos.z);
-    if (opts.uvScale) {
-      const uv = geo.attributes.uv;
-      for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * opts.uvScale, uv.getY(i) * opts.uvScale);
-    }
+
+    /* world-sized UVs; opts.uvScale still works as a multiplier for props that
+       want a deliberately coarser or finer weave than the default */
+    const m = (opts.textureMetres ?? textureMetres(matName)) * (opts.uvScale || 1);
+    BuildKit.sizeBoxUVs(geo, size, m);
     if (!this.batch.has(matName)) this.batch.set(matName, []);
     this.batch.get(matName).push(geo);
     if (opts.collider !== false) {
@@ -60,6 +109,8 @@ export class BuildKit {
   /** Individual collidable box mesh (for props that need to block the player). */
   solidBox(pos, size, matName, opts = {}) {
     const geo = new THREE.BoxGeometry(size.x, size.y, size.z);
+    const tm = (opts.textureMetres ?? textureMetres(matName)) * (opts.uvScale || 1);
+    BuildKit.sizeBoxUVs(geo, size, tm);
     const m = this.mesh(geo, matName, pos, opts);
     m.rotation.y = opts.yaw || 0;
     if (opts.collider !== false) {
