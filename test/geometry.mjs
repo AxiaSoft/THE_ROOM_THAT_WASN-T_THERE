@@ -226,6 +226,98 @@ try {
   ok(throughVoid.length === 0, 'you cannot walk into the understructure of the stairs',
     JSON.stringify(intoVoid));
 
+  /* Nothing drawn in the flight may stand prouder of the walking surface than
+     the surface itself. The treads deliberately carry no collider - a vertical
+     riser face is over the controller's climb limit - so if they are also drawn
+     above the ramp they become slabs you can see and walk straight through:
+     "fake walls, several layers deep".
+     The zone merges its boxes into one BufferGeometry per material, so this
+     samples the actual vertices rather than mesh positions. Every vertex in the
+     west lane must be at or below the ramp line at that z (plus a hair for the
+     slab thickness); a vertex well above it is drawn concrete in the air. */
+  const ghosts = await page.evaluate(() => {
+    const g = window.__game;
+    const zone = g.building.zones.stairs;
+    if (!zone) return [{ error: 'no stairs zone' }];
+    const mouth = -7.6, head = -12.0, base0 = -3.6;
+    const slope = 3.6 / (mouth - head);          // one storey over the run
+    const base = (y) => base0 + Math.floor((y - base0 + 0.001) / 3.6) * 3.6;
+    const bad = [];
+    zone.root.traverse((o) => {
+      if (!o.isMesh || !o.geometry?.attributes?.position) return;
+      const pos = o.geometry.attributes.position;
+      const step = Math.max(1, Math.floor(pos.count / 4000));   // sample
+      for (let i = 0; i < pos.count; i += step) {
+        const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+        if (z > mouth + 0.02 || z < head - 0.02) continue;
+        /* inside the west lane, clear of the deck seam at x = -0.02 */
+        if (x > -0.06 || x < -1.42) continue;
+        const b = base(y);
+        if (y > b + 2.9) continue;                 // storey ceiling / roof slab
+        const surf = b + (mouth - z) * slope;
+        if (y > surf + 0.08) {
+          bad.push({ x: +x.toFixed(2), y: +y.toFixed(2), z: +z.toFixed(2),
+            surface: +surf.toFixed(2), above: +(y - surf).toFixed(2) });
+          if (bad.length > 6) return;
+        }
+      }
+    });
+    return bad;
+  });
+  ok(ghosts.length === 0,
+    'no drawn slab stands above the stair surface you walk on',
+    ghosts.length ? JSON.stringify(ghosts.slice(0, 4)) : 'every tread flush with the ramp');
+
+  /* A decorative panel with no collider must not stand in a lane you walk on.
+     The bricked-up gate was a 2.96 m sheet of masonry parked at x = -1.0, which
+     is inside the west lane (x -1.42..-0.02): visible as a wall, walk straight
+     through it. Anything without a collider that overlaps a lane's walking
+     volume is the same mistake. Computed from the mesh's own geometry and
+     transform, so it needs no three.js handle in the page. */
+  const ghostPanels = await page.evaluate(() => {
+    const g = window.__game;
+    const sw = g.building.sealedWall;
+    if (!sw || !sw.mesh) return [];
+    const m = sw.mesh;
+    m.updateMatrixWorld(true);
+    const hx = (m.geometry.parameters?.width ?? 1) / 2;
+    const hy = (m.geometry.parameters?.height ?? 1) / 2;
+    const hz = (m.geometry.parameters?.depth ?? 1) / 2;
+    /* a yaw of +-90 degrees swaps the x and z extents */
+    const swap = Math.abs(Math.abs(m.rotation.y) - Math.PI / 2) < 0.01;
+    const ex = swap ? hz : hx;
+    const ez = swap ? hx : hz;
+    const p = m.position;
+    const panel = {
+      x: [p.x - ex, p.x + ex],
+      y: [p.y - hy, p.y + hy],
+      z: [p.z - ez, p.z + ez]
+    };
+    const out = [];
+    for (const base of [-3.6, 0, 3.6, 7.2, 10.8, 14.4]) {
+      /* the storey that contains the panel's lowest point */
+      if (panel.y[0] < base - 0.01 || panel.y[0] > base + 3.59) continue;
+      /* The test is not "does it touch the ramp collider" - the ramp is 1.40 m
+         wide in a 1.20 m gap between the wall faces, so it already runs 0.02 m
+         into the plaster at each side. What matters is whether the panel pokes
+         out past the wall's inner face at x = -1.40 into open lane, where a
+         0.30 m capsule can actually be. */
+      const overlapX = panel.x[1] > -1.40 && panel.x[0] < -0.02;
+      const overlapZ = panel.z[1] > -12.0 && panel.z[0] < -7.6;
+      const overlapY = panel.y[1] > base + 0.02 && panel.y[0] < base + 1.72;
+      if (overlapX && overlapZ && overlapY) {
+        out.push({
+          storey: base,
+          panel: panel.x.map(v => +v.toFixed(2)).concat(panel.z.map(v => +v.toFixed(2)))
+        });
+      }
+    }
+    return out;
+  });
+  ok(ghostPanels.length === 0,
+    'the bricked-up opening does not stand in the stair lane',
+    ghostPanels.length ? JSON.stringify(ghostPanels) : 'flush against the side wall');
+
   /* ================================================================== */
   /* 4. stairwell lamps are mounted, not lying on the floor             */
   /* ================================================================== */

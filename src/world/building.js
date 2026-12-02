@@ -424,11 +424,43 @@ export class Building {
    */
   stairRamp(z, base) {
     const { steps, run, halfWidth, lane } = STAIR;
-    const rise = this.halfStorey / steps;
 
-    for (let i = 0; i < steps; i++) {
-      const top = base + (i + 1) * rise;
-      const h = top - base;                     // drawn solid down to the floor
+    /*
+     * The drawn treads HAVE to sit on the ramp line, not a riser above it.
+     *
+     * The ramp is a smooth incline: at the downhill edge of a tread you are
+     * already `run * slope` up it. Setting the tread's top to `(i + 1) * rise`
+     * measures from the *floor* instead, so every tread ended up a full riser
+     * (0.327 m here) proud of the surface you actually walk on - eleven slabs of
+     * concrete, per lane, per storey, that you could see and walk straight
+     * through. That is what read as "fake walls, several layers deep".
+     *
+     * Taking the ramp's own height at the tread's downhill edge as the top makes
+     * the tread flush with the incline and solid all the way down to the storey
+     * floor, so the drawn concrete and the collider describe the same surface.
+     * The collider is still the smooth ramp - the treads carry none, because a
+     * vertical riser face is above the controller's climb limit.
+     */
+    const slope = this.halfStorey / (this.stairMouthZ - this.stairHeadZ);
+
+    /*
+     * The solid mass under the ramp is built as vertical slices that each reach
+     * the ramp line, rather than as treads sitting on top of it. A tread at the
+     * very foot of the flight has zero height - there is no concrete between the
+     * floor and the surface there - so it would draw as a 2 cm sliver of nothing.
+     * Slicing from the floor up to the incline gives every slice real volume and
+     * leaves the flight solid from the floor to the nosings along its whole run,
+     * which is also what stops anyone walking *under* it.
+     */
+    z.box(
+      { x: -lane, y: base, z: (this.stairMouthZ + this.stairHeadZ) / 2 },
+      { x: halfWidth * 2, y: 0.02, z: this.stairMouthZ - this.stairHeadZ },
+      'concreteW', { collider: false }
+    );
+    for (let i = 1; i < steps; i++) {
+      const zDown = this.stairMouthZ - i * run;            // downhill edge
+      const top = base + (this.stairMouthZ - zDown) * slope;
+      const h = Math.max(0.02, top - base);                // solid down to the floor
       z.box(
         { x: -lane, y: base + h / 2, z: this.treadZ(i) },
         { x: halfWidth * 2, y: h, z: run },
@@ -606,14 +638,25 @@ export class Building {
       t.repeat.set(1.2, 3.2);
       return t;
     })();
-    /* It sits against the SIDE wall, not across the middle of the shaft.
-       Centred on x = -0.75 it stood directly on the route between the third
-       floor and the stairs — the only way up or down — so it did not block a
-       hidden passage, it blocked the floor. Off to the side it still reads as a
-       bricked-up doorway you can put your hand on, and the stairs stay open. */
+    /* It has to sit flush against the SIDE wall, not stand in the lane.
+       Three positions have been tried and the first two were both wrong:
+         x = -0.75  across the middle of the shaft  -> blocked the whole floor;
+         x = -1.0   "off to the side"               -> still inside the walkable
+                                                      west lane (x -1.42..-0.02),
+                                                      a 2.96 m ghost panel you
+                                                      walked straight through;
+         x = -1.52  flat along the plaster face  -> its 0.24 m of thickness lies
+                                                      at x -1.64..-1.40, exactly
+                                                      flush with the wall's inner
+                                                      face, so it protrudes into
+                                                      the lane by nothing at all.
+       It keeps NO collider on purpose - see below - so it must not overlap
+       anything the player walks on, or it is a wall made of paint.
+       Rotated 90 degrees the 0.9 m width runs along z and the 0.24 m thickness
+       along x, which is why the x position is what has to clear the lane. */
     const mat = new THREE.MeshStandardMaterial({ map: brickTex, roughness: 0.95 });
     const wallMesh = new THREE.Mesh(new THREE.BoxGeometry(0.9, 2.95, 0.24), mat);
-    wallMesh.position.set(-1.0, y + 1.48, -7.45);
+    wallMesh.position.set(-1.52, y + 1.48, SHAFT.z1 - 0.45);
     wallMesh.rotation.y = Math.PI / 2;         // face down the corridor, flush to the wall
     wallMesh.castShadow = true; wallMesh.receiveShadow = true;
     g.add(wallMesh);
