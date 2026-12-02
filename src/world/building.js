@@ -423,53 +423,53 @@ export class Building {
    * colliders is what turns a flight into an invisible wall.
    */
   stairRamp(z, base) {
-    const { steps, run, halfWidth, lane } = STAIR;
+    const { halfWidth, lane, steps, run } = STAIR;
 
     /*
-     * The drawn treads HAVE to sit on the ramp line, not a riser above it.
+     * The flight is drawn as a THIN SLAB that follows the incline.
      *
-     * The ramp is a smooth incline: at the downhill edge of a tread you are
-     * already `run * slope` up it. Setting the tread's top to `(i + 1) * rise`
-     * measures from the *floor* instead, so every tread ended up a full riser
-     * (0.327 m here) proud of the surface you actually walk on - eleven slabs of
-     * concrete, per lane, per storey, that you could see and walk straight
-     * through. That is what read as "fake walls, several layers deep".
+     * Not a stack of tread boxes, and not a solid wedge under the incline.
+     * Both of those were tried and both put concrete in the player's head:
      *
-     * Taking the ramp's own height at the tread's downhill edge as the top makes
-     * the tread flush with the incline and solid all the way down to the storey
-     * floor, so the drawn concrete and the collider describe the same surface.
-     * The collider is still the smooth ramp - the treads carry none, because a
-     * vertical riser face is above the controller's climb limit.
+     *   Because every storey's flight occupies the same z range, the mass of the
+     *   flight ABOVE begins on the plane `base + 3.60`. A climber on the flight
+     *   below has their feet on `base + f(z)` and their head on `base + f(z) +
+     *   1.70`, so past about z = -10.7 their head is already above `base + 3.60`
+     *   - measured 1.54 m of the body inside the flight above at the top of a
+     *   climb. Capping the TOP of the mass cannot fix that; the intersection is
+     *   with its BOTTOM plane, which is fixed by the storey height.
+     *
+     * So there is no solid volume that can occupy the space under the flight
+     * above without filling the head of whoever climbs beneath it. The flight is
+     * therefore drawn as the two things that are actually true of it: the
+     * walking surface (the slope collider) and a thin slab immediately beneath
+     * that surface, which is what you see from above and from the side. Nothing
+     * is drawn lower, because nothing lower is ever visible - you are always
+     * standing on it, never under it.
+     *
+     * The slab is inset very slightly below the ramp line so it can never z-fight
+     * with, or stand above, the surface the collider provides.
      */
     const slope = this.halfStorey / (this.stairMouthZ - this.stairHeadZ);
-
-    /*
-     * The solid mass under the ramp is built as vertical slices that each reach
-     * the ramp line, rather than as treads sitting on top of it. A tread at the
-     * very foot of the flight has zero height - there is no concrete between the
-     * floor and the surface there - so it would draw as a 2 cm sliver of nothing.
-     * Slicing from the floor up to the incline gives every slice real volume and
-     * leaves the flight solid from the floor to the nosings along its whole run,
-     * which is also what stops anyone walking *under* it.
-     */
-    z.box(
-      { x: -lane, y: base, z: (this.stairMouthZ + this.stairHeadZ) / 2 },
-      { x: halfWidth * 2, y: 0.02, z: this.stairMouthZ - this.stairHeadZ },
-      'concreteW', { collider: false }
-    );
-    for (let i = 1; i < steps; i++) {
-      const zDown = this.stairMouthZ - i * run;            // downhill edge
-      const top = base + (this.stairMouthZ - zDown) * slope;
-      const h = Math.max(0.02, top - base);                // solid down to the floor
+    const span = this.stairMouthZ - this.stairHeadZ;
+    const SLAB = 0.14;                        // thickness under the surface
+    const slice = 0.20;
+    const n = Math.max(steps, Math.ceil(span / slice));
+    const dz = span / n;
+    for (let i = 0; i < n; i++) {
+      const zNear = this.stairMouthZ - i * dz;          // downhill edge of slice
+      const surface = (this.stairMouthZ - zNear) * slope;
+      /* the slab's top sits just under the surface, so it never pokes through */
       z.box(
-        { x: -lane, y: base + h / 2, z: this.treadZ(i) },
-        { x: halfWidth * 2, y: h, z: run },
+        { x: -lane, y: base + surface - SLAB / 2 - 0.01, z: zNear - dz / 2 },
+        { x: halfWidth * 2, y: SLAB, z: dz },
         'concreteW', { collider: false }
       );
     }
 
     z.slopeCollider(-lane, this.stairMouthZ, base, this.stairHeadZ,
       base + this.halfStorey, halfWidth * 2);
+    void run;
   }
 
   /**
