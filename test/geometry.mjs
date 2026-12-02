@@ -318,6 +318,58 @@ try {
     'the bricked-up opening does not stand in the stair lane',
     ghostPanels.length ? JSON.stringify(ghostPanels) : 'flush against the side wall');
 
+  /* Nothing drawn may occupy the space the player's body occupies while
+     climbing. The flight above always begins on the plane `base + 3.60`, and a
+     climber's head passes that plane near the top of every flight, so any solid
+     mass drawn under a flight intersects a body climbing the one below it:
+     measured 1.54 m. That concrete carries no collider, so it is a dead slab you
+     stand inside and walk through, layered once per slice. The flight is drawn
+     as a thin slab on the incline instead, and this checks it stays thin. */
+  const bodyClear = await page.evaluate(() => {
+    const g = window.__game;
+    const zone = g.building.zones.stairs;
+    if (!zone) return [{ error: 'no stairs zone' }];
+    /* rebuild the list of drawn (non-collider) boxes from the merged geometry */
+    const boxes = [];
+    zone.root.traverse((o) => {
+      if (!o.isMesh || !o.geometry?.attributes?.position) return;
+      /* the stairs zone batches by material; sample faces as quads */
+      const pos = o.geometry.attributes.position;
+      for (let f = 0; f + 3 < pos.count; f += 4) {
+        const xs = [0,1,2,3].map(k => pos.getX(f+k));
+        const ys = [0,1,2,3].map(k => pos.getY(f+k));
+        const zs = [0,1,2,3].map(k => pos.getZ(f+k));
+        boxes.push({
+          x0: Math.min(...xs), x1: Math.max(...xs),
+          y0: Math.min(...ys), y1: Math.max(...ys),
+          z0: Math.min(...zs), z1: Math.max(...zs)
+        });
+      }
+    });
+    const mouth = -7.6, head = -12.0, slope = 3.6 / (mouth - head);
+    const bad = [];
+    for (const base of [-3.6, 0, 3.6, 7.2, 10.8]) {
+      for (let z = mouth - 0.1; z >= head + 0.1; z -= 0.1) {
+        const feet = base + (mouth - z) * slope;
+        const lo = feet, hi = feet + 1.70;
+        for (const b of boxes) {
+          if (-0.72 < b.x0 || -0.72 > b.x1) continue;
+          if (z < b.z0 || z > b.z1) continue;
+          const ov = Math.min(b.y1, hi) - Math.max(b.y0, lo);
+          if (ov > 0.35) {          // a slab thickness is fine, a mass is not
+            bad.push({ base, z: +z.toFixed(1), boxY: [+b.y0.toFixed(2), +b.y1.toFixed(2)], overlap: +ov.toFixed(2) });
+            break;
+          }
+        }
+        if (bad.length > 8) return bad;
+      }
+    }
+    return bad;
+  });
+  ok(bodyClear.length === 0,
+    'no concrete is drawn inside the climber on any flight',
+    bodyClear.length ? JSON.stringify(bodyClear.slice(0, 3)) : 'body volume clear on all five flights');
+
   /* Every textured surface must share one texel density per material.
      A BoxGeometry carries 0..1 UVs on every face, so without world-sized UVs a
      single texture tile is stretched across whatever the face measures - one
